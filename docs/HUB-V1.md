@@ -11,7 +11,7 @@ La v1 couvre ce qui peut fonctionner **en local, sans serveur**. Messagerie et P
 
 | # | Critère | État au 9/12 |
 |---|---------|--------------|
-| 1 | **Installation** : un seul installateur `.exe`, sans droits administrateur, désinstallation propre, mise à jour d'une version à l'autre **sans perdre le coffre** | Partiel : NSIS par utilisateur OK, mais une nouvelle version refuse d'écraser l'ancienne (pas de mise à jour) |
+| 1 | **Installation** : un seul installateur `.exe`, sans droits administrateur, désinstallation propre, mise à jour d'une version à l'autre **sans perdre le coffre** | En cours (9/12) : mise à jour codée (la nouvelle version s'installe, puis retire l'ancienne par son propre désinstallateur ; coffre hors du dossier de version, jamais touché) + entrée « Applications et fonctionnalités » par utilisateur. Reste : CI Windows verte sur le nouveau test de mise à jour, puis essai sur le PC de Valentin |
 | 2 | **Premier lancement** : parcours guidé qui crée **mon** Quantic ID (plus « de test »), phrase secrète saisie dans une fenêtre native (jamais dans un terminal) | Partiel : création d'identité de laboratoire, secrets en terminal |
 | 3 | **Coffre-fort** : ajouter, ouvrir, exporter et supprimer un document chiffré, pour de vrai | Partiel : coffre documentaire « édition de test » |
 | 4 | **Protection** : vérifications locales réelles (Sentinel) ; tout test non disponible affiche « indisponible » | À vérifier sur le PC de Valentin |
@@ -32,3 +32,11 @@ Hors v1 (à décider plus tard) : signature Authenticode de l'installateur (paya
 ## Journal
 
 - 2026-12-09 : tableau créé à partir de l'état de la branche d'intégration (ad68281).
+- 2026-12-09 (soir) — critère 1, mise à jour d'une version à l'autre :
+  - `scripts/Quantic-Sillage-Alpha.nsi` : après une installation complète, l'installateur retire les anciens dossiers `Alpha-*` en lançant **leur propre** désinstallateur (inventaire explicite, jamais de suppression récursive). Une ancienne version est gardée telle quelle si son désinstallateur refuse (par exemple Sentinel encore actif) ou si son dossier est un lien (junction). Le coffre (`%LOCALAPPDATA%\quantic-test-*`) est hors de tout dossier de version et n'est jamais touché.
+  - Entrée « Applications et fonctionnalités » par utilisateur (HKCU, sans droits administrateur) ; la désinstallation ne la supprime que si elle décrit sa propre version.
+  - Réinstaller **la même** version reste refusé (comportement inchangé, déjà testé en CI).
+  - Preuves à ce stade : `node --test tests/desktop-native-only.test.mjs` → 8/8 (nouveau test « Hub installer updates version to version… », vérifié en le cassant volontairement : il échoue si l'appel de mise à jour ou le contrôle du code de retour disparaît) ; compilation NSIS 3.09 locale sans erreur.
+  - CI : nouvelle étape Windows « Verify Alpha update keeps the private vault and retires the older build » dans `native-vault-lab.yml` (installe la version A, crée un coffre de test, installe la version B, vérifie que A est retirée, raccourcis et entrée Windows à jour, empreinte du coffre identique, puis désinstalle B). Le workflow se déclenche désormais aussi sur `hub/**`.
+  - Critère 1 **pas encore « Fait »** : il faut la CI Windows verte, puis l'essai réel sur le PC de Valentin (installer une version, puis la suivante, et ouvrir son coffre).
+

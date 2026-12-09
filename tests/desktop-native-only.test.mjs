@@ -96,6 +96,32 @@ test('real native Windows Alpha installer uses pinned native GUI and explicit sa
  assert.match(launcher,/Test-Windows-PQ-Package\.ps1/);
  assert.match(launcher,/Get-FileHash/);
 });
+test('Hub installer updates version to version without touching private vaults',()=>{
+ const nsi=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.nsi',import.meta.url),'utf8');
+ const ci=readFileSync(new URL('../.github/workflows/native-vault-lab.yml',import.meta.url),'utf8');
+ // Per-user Apps & features entry, removed only by the build it describes.
+ assert.match(nsi,/!define UNINST_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\QuanticSillageHub"/);
+ assert.match(nsi,/RequestExecutionLevel user/);
+ assert.doesNotMatch(nsi,/HKLM/);
+ assert.match(nsi,/StrCmp \$3 "\$\{BUILD_ID\}" 0 keep_entry\s+DeleteRegKey HKCU "\$\{UNINST_KEY\}"/);
+ // Older builds are retired only after the new one is complete, only inside
+ // Alpha-* build folders, through their own inventory uninstaller.
+ const code=nsi.split('\n').filter(l=>!l.trim().startsWith(';')).join('\n');
+ const section=code.slice(code.indexOf('Section "Quantic Sillage laboratory"'),code.indexOf('Section "Uninstall"'));
+ assert.ok(section.includes('Call RetireOlderBuilds'));
+ assert.ok(section.indexOf('Call RetireOlderBuilds')>section.lastIndexOf('CreateShortCut'));
+ assert.match(nsi,/FindFirst \$R0 \$R1 "\$LOCALAPPDATA\\QuanticSillage\\Alpha-\*"/);
+ assert.match(nsi,/StrCmp \$R1 "Alpha-\$\{BUILD_ID\}" retire_next/);
+ assert.match(nsi,/IntOp \$R4 \$R3 & 0x400/);
+ assert.match(nsi,/ExecWait '"\$R2\\\$\{BUILD_UNINSTALLER\}" \/S _\?=\$R2' \$R5/);
+ assert.match(nsi,/StrCmp \$R5 "0" 0 retire_keep/);
+ // Never a recursive deletion and never the vault location.
+ assert.doesNotMatch(code,/RMDir \/r|quantic-test-/);
+ // CI proves the update on Windows, including vault integrity.
+ assert.match(ci,/branches: \[main, "feat\/\*\*", "fix\/\*\*", "hub\/\*\*"\]/);
+ assert.match(ci,/Verify Alpha update keeps the private vault and retires the older build/);
+ assert.match(ci,/Private vault changed during update/);
+});
 
 test('retired URL navigation policy refuses both former domains and arbitrary deep links',()=>{
  const {MAIL_ORIGIN,PORTAL_ORIGIN,navigationTarget}=require('../desktop/navigation-policy.cjs');

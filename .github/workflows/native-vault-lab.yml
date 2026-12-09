@@ -4,7 +4,7 @@ on:
     branches: [main, "feat/**", "fix/**"]
     paths: ['labs/quantic-native/**', 'cmd/quantic-alpha-launcher/**', 'desktop/**', 'lib/quantic/**', 'scripts/native-vault-windows-local.mjs', 'scripts/package-windows-pq-lab.sh', 'scripts/scattering-physical-probe.mjs', 'scripts/Start-Windows-PQ-Lab.ps1', 'scripts/Test-Windows-PQ-Package.ps1', 'scripts/Quantic-Sillage-Alpha.ps1', 'scripts/Quantic-Sillage-Alpha.nsi', 'scripts/native-windows-compose-send.mjs', 'scripts/native-windows-gui-receive.mjs', 'desktop/native-windows-gui-approval.mjs', 'tests/native-windows-gui-approval.test.mjs', 'tests/native-gui-two-client-scattering-e2e.test.mjs', 'scripts/Quantic-Sillage-Compose.ps1', 'scripts/Test-Native-Installer-Signature.ps1', 'scripts/Sign-Native-Lab-Installer.ps1', 'tests/native-windows-desktop.test.mjs', 'tests/native-windows-mail-flow.test.mjs', 'tests/native-scattering-mailbox.test.mjs', 'standalone-relay/native-scattering-mailbox.mjs', 'scripts/serve-native-scattering-windows.mjs', 'scripts/native-vault-windows-mailbox.mjs', 'scripts/verify-migration-local.mjs', '.github/workflows/native-vault-lab.yml']
   push:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main, "feat/**", "fix/**", "hub/**"]
     paths: ['labs/quantic-native/**', 'cmd/quantic-alpha-launcher/**', 'desktop/**', 'lib/quantic/**', 'scripts/native-vault-windows-local.mjs', 'scripts/package-windows-pq-lab.sh', 'scripts/scattering-physical-probe.mjs', 'scripts/Start-Windows-PQ-Lab.ps1', 'scripts/Test-Windows-PQ-Package.ps1', 'scripts/Quantic-Sillage-Alpha.ps1', 'scripts/Quantic-Sillage-Alpha.nsi', 'scripts/native-windows-compose-send.mjs', 'scripts/native-windows-gui-receive.mjs', 'desktop/native-windows-gui-approval.mjs', 'tests/native-windows-gui-approval.test.mjs', 'scripts/Quantic-Sillage-Compose.ps1', 'scripts/Test-Native-Installer-Signature.ps1', 'scripts/Sign-Native-Lab-Installer.ps1', 'tests/native-windows-desktop.test.mjs', 'tests/native-windows-mail-flow.test.mjs', 'tests/native-scattering-mailbox.test.mjs', 'standalone-relay/native-scattering-mailbox.mjs', 'scripts/serve-native-scattering-windows.mjs', 'scripts/native-vault-windows-mailbox.mjs', 'scripts/verify-migration-local.mjs', '.github/workflows/native-vault-lab.yml']
 permissions:
   contents: read
@@ -421,6 +421,11 @@ jobs:
           test -s "$uninstall_inventory"
           /ucrt64/bin/makensis.exe "/DOUTPUT_EXE=$(cygpath -w "$exe")" "/DPACKAGE_DIR=$(cygpath -w "$dir")" "/DBUILD_ID=$(printf %.12s "$GITHUB_SHA")" "/DMANIFEST_PIN=$manifest_pin" "/DVAULT_PIN=$vault_pin" "/DUNINSTALL_NSH=$(cygpath -w "$uninstall_inventory")" "$(cygpath -w scripts/Quantic-Sillage-Alpha.nsi)"
           test -s "$exe"
+          # Second build of the same payload, used only to exercise the
+          # version-to-version update path (never uploaded).
+          next_exe="$(cygpath -u "$RUNNER_TEMP")/Quantic-Sillage-Alpha-NEXT-UNSIGNED.exe"
+          /ucrt64/bin/makensis.exe "/DOUTPUT_EXE=$(cygpath -w "$next_exe")" "/DPACKAGE_DIR=$(cygpath -w "$dir")" "/DBUILD_ID=nextupgrade1" "/DMANIFEST_PIN=$manifest_pin" "/DVAULT_PIN=$vault_pin" "/DUNINSTALL_NSH=$(cygpath -w "$uninstall_inventory")" "$(cygpath -w scripts/Quantic-Sillage-Alpha.nsi)"
+          test -s "$next_exe"
       - name: Exercise single-file unsigned native laboratory installer
         shell: pwsh
         run: |
@@ -503,6 +508,50 @@ jobs:
             Remove-Item -LiteralPath (Split-Path -Parent $vault) -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $installed -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $root -Force -ErrorAction SilentlyContinue
+          }
+      - name: Verify Alpha update keeps the private vault and retires the older build
+        shell: pwsh
+        run: |
+          $build = $env:GITHUB_SHA.Substring(0,12)
+          $next = "nextupgrade1"
+          $exe = Join-Path $env:RUNNER_TEMP "Quantic-Sillage-Alpha-UNSIGNED.exe"
+          $nextExe = Join-Path $env:RUNNER_TEMP "Quantic-Sillage-Alpha-NEXT-UNSIGNED.exe"
+          $base = Join-Path $env:LOCALAPPDATA "QuanticSillage"
+          $oldRoot = Join-Path $base "Alpha-$build"
+          $newRoot = Join-Path $base "Alpha-$next"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\QuanticSillageHub"
+          $menuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Quantic Sillage"
+          $desktopDir = [Environment]::GetFolderPath('DesktopDirectory')
+          # Same location as a real GUI-created vault: %LOCALAPPDATA%\quantic-test-<16 hex>.
+          $vaultDir = Join-Path $env:LOCALAPPDATA "quantic-test-00000000c1c1c1c1"
+          $vault = Join-Path $vaultDir "synthetic-vault.bin"
+          New-Item -ItemType Directory -Path $vaultDir -Force | Out-Null
+          Set-Content -LiteralPath $vault -Value "synthetic-private-vault-must-survive-update" -NoNewline
+          $vaultHash = (Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash
+          try {
+            $p = Start-Process -FilePath $exe -ArgumentList "/S" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Older build reinstall failed (exit $($p.ExitCode))" }
+            if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -cne $build) { throw "Apps & features entry missing for older build" }
+            $p = Start-Process -FilePath $nextExe -ArgumentList "/S" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Update installer failed (exit $($p.ExitCode))" }
+            if (-not (Test-Path -LiteralPath (Join-Path $newRoot "app\bin\Vault-PQ-lab.exe") -PathType Leaf)) { throw "New build not installed" }
+            if (Test-Path -LiteralPath (Join-Path $oldRoot "app\bin\Vault-PQ-lab.exe")) { throw "Older build binary survived the update" }
+            if (Test-Path -LiteralPath $oldRoot) { throw "Older build directory survived the update" }
+            if (Test-Path -LiteralPath (Join-Path $menuDir "Alpha-$build.lnk")) { throw "Older Start Menu shortcut survived" }
+            if (Test-Path -LiteralPath (Join-Path $desktopDir "Quantic Sillage Alpha-$build.lnk")) { throw "Older desktop shortcut survived" }
+            if (-not (Test-Path -LiteralPath (Join-Path $menuDir "Alpha-$next.lnk") -PathType Leaf)) { throw "New Start Menu shortcut missing" }
+            $entry = Get-ItemProperty -LiteralPath $key
+            if ($entry.DisplayVersion -cne $next) { throw "Apps & features entry not updated" }
+            if ($entry.QuietUninstallString -notlike "*Alpha-$next*") { throw "Apps & features entry targets the wrong build" }
+            if ((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -cne $vaultHash) { throw "Private vault changed during update" }
+            $p = Start-Process -FilePath (Join-Path $newRoot "Uninstall-Quantic-Sillage-Alpha.exe") -ArgumentList "/S" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "New build uninstall failed (exit $($p.ExitCode))" }
+            Start-Sleep -Seconds 2
+            if (Test-Path -LiteralPath (Join-Path $newRoot "app\bin\Vault-PQ-lab.exe")) { throw "New build binary survived uninstall" }
+            if (Test-Path -LiteralPath $key) { throw "Apps & features entry survived uninstall" }
+            if ((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -cne $vaultHash) { throw "Private vault changed during uninstall" }
+          } finally {
+            Remove-Item -LiteralPath $vaultDir -Recurse -Force -ErrorAction SilentlyContinue
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
