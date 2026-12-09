@@ -11,7 +11,7 @@ La v1 couvre ce qui peut fonctionner **en local, sans serveur**. Messagerie et P
 
 | # | Critère | État au 9/12 |
 |---|---------|--------------|
-| 1 | **Installation** : un seul installateur `.exe`, sans droits administrateur, désinstallation propre, mise à jour d'une version à l'autre **sans perdre le coffre** | En cours (9/12) : mise à jour codée (la nouvelle version s'installe, puis retire l'ancienne par son propre désinstallateur ; coffre hors du dossier de version, jamais touché) + entrée « Applications et fonctionnalités » par utilisateur. Reste : CI Windows verte sur le nouveau test de mise à jour, puis essai sur le PC de Valentin |
+| 1 | **Installation** : un seul installateur `.exe`, sans droits administrateur, désinstallation propre, mise à jour d'une version à l'autre **sans perdre le coffre** | **Fait (CI)** le 9/12, commit 2bac533 : CI Windows verte, étape « Verify Alpha update keeps the private vault and retires the older build » (run 48400984676). L'essai réel sur le PC de Valentin reste à faire (critère 9) |
 | 2 | **Premier lancement** : parcours guidé qui crée **mon** Quantic ID (plus « de test »), phrase secrète saisie dans une fenêtre native (jamais dans un terminal) | Partiel : création d'identité de laboratoire, secrets en terminal |
 | 3 | **Coffre-fort** : ajouter, ouvrir, exporter et supprimer un document chiffré, pour de vrai | Partiel : coffre documentaire « édition de test » |
 | 4 | **Protection** : vérifications locales réelles (Sentinel) ; tout test non disponible affiche « indisponible » | À vérifier sur le PC de Valentin |
@@ -38,5 +38,6 @@ Hors v1 (à décider plus tard) : signature Authenticode de l'installateur (paya
   - Réinstaller **la même** version reste refusé (comportement inchangé, déjà testé en CI).
   - Preuves à ce stade : `node --test tests/desktop-native-only.test.mjs` → 8/8 (nouveau test « Hub installer updates version to version… », vérifié en le cassant volontairement : il échoue si l'appel de mise à jour ou le contrôle du code de retour disparaît) ; compilation NSIS 3.09 locale sans erreur.
   - CI : nouvelle étape Windows « Verify Alpha update keeps the private vault and retires the older build » dans `native-vault-lab.yml` (installe la version A, crée un coffre de test, installe la version B, vérifie que A est retirée, raccourcis et entrée Windows à jour, empreinte du coffre identique, puis désinstalle B). Le workflow se déclenche désormais aussi sur `hub/**`.
-  - Critère 1 **pas encore « Fait »** : il faut la CI Windows verte, puis l'essai réel sur le PC de Valentin (installer une version, puis la suivante, et ouvrir son coffre).
+  - CI Windows verte sur 2bac533 : job `native-windows-pq-provider` (https://github.com/XDSawyerLoL/QuanticMail/actions/runs/48400984676/job/148650311071) — étapes d'installation, de désinstallation sûre et de **mise à jour A → B** toutes réussies ; jobs `native-linux-pq`, `native-windows-entry`, `native-only-entry`, `windows-native-winform` verts aussi.
+  - Critère 1 marqué **« Fait (CI) »**. L'essai réel sur le PC de Valentin (installer une version, puis la suivante, puis ouvrir son coffre) est suivi au critère 9.
 
