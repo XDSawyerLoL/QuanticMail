@@ -151,18 +151,52 @@ function New-OperationArguments($Action,[string]$Directory,[string]$InputName,[s
  }
  return ,$a
 }
-# Native GUI identity test. Passwords never pass through PowerShell.
-function Invoke-LocalIdentity([bool]$Create,[string]$Location) {
+# Pseudonym of the person's local Quantic ID (HUB-V1 criterion 2). Public label
+# only; same rule as validPseudonym in labs/quantic-native/vault/identity_pseudonym.go.
+$QuanticPseudonymPattern='^(?!.*[._-]{2})[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$'
+$QuanticReservedPseudonyms=@('alpha','admin','administrateur','quantic','quanticsillage','quantic-sillage','support','securite','security','root','system','systeme','operateur','operator','test')
+function Test-QuanticPseudonym([string]$Name){
+ return ($Name -cmatch $QuanticPseudonymPattern -and $QuanticReservedPseudonyms -cnotcontains $Name)
+}
+# First-run step 1: choose the pseudonym in a native window. No secret is typed here:
+# both passphrases are asked later by Vault-PQ-lab.exe in its own native windows.
+function Read-QuanticPseudonym {
+ $dlg=New-Object Windows.Forms.Form
+ $dlg.Text='Quantic ID | Bienvenue';$dlg.StartPosition='CenterParent'
+ $dlg.FormBorderStyle='FixedDialog';$dlg.MaximizeBox=$false;$dlg.MinimizeBox=$false
+ $dlg.ClientSize=New-Object Drawing.Size(520,250)
+ $intro=New-Object Windows.Forms.Label
+ $intro.Text=('Etape 1 sur 3 : choisissez votre pseudonyme.'+[Environment]::NewLine+'Il apparaitra devant votre adresse : pseudonyme~code-aleatoire@quantic.'+[Environment]::NewLine+'Etapes 2 et 3 : deux phrases secretes differentes, dans des fenetres separees. Elles restent sur cet ordinateur.')
+ $intro.SetBounds(16,14,488,74);$dlg.Controls.Add($intro)
+ $box=New-Object Windows.Forms.TextBox;$box.SetBounds(16,96,488,28);$box.MaxLength=32;$dlg.Controls.Add($box)
+ $rule=New-Object Windows.Forms.Label
+ $rule.Text='3 a 32 caracteres : minuscules, chiffres, point, tiret ou souligne (pas au debut ni a la fin, jamais deux de suite).'
+ $rule.SetBounds(16,130,488,40);$dlg.Controls.Add($rule)
+ $ok=New-Object Windows.Forms.Button;$ok.Text='Continuer';$ok.SetBounds(296,190,100,34);$ok.Enabled=$false;$dlg.Controls.Add($ok)
+ $cancel=New-Object Windows.Forms.Button;$cancel.Text='Annuler';$cancel.SetBounds(404,190,100,34);$cancel.DialogResult='Cancel';$dlg.Controls.Add($cancel)
+ $dlg.AcceptButton=$ok;$dlg.CancelButton=$cancel
+ $box.Add_TextChanged({$ok.Enabled=(Test-QuanticPseudonym $box.Text)})
+ $ok.Add_Click({if(Test-QuanticPseudonym $box.Text){$dlg.DialogResult='OK';$dlg.Close()}})
+ try{
+  if($dlg.ShowDialog() -ne 'OK'){return $null}
+  $name=$box.Text
+  if(-not (Test-QuanticPseudonym $name)){return $null}
+  return $name
+ }finally{$dlg.Dispose()}
+}
+# Native GUI identity. Passwords never pass through PowerShell.
+function Invoke-LocalIdentity([bool]$Create,[string]$Location,[string]$Pseudonym='') {
+ if($Pseudonym -ne '' -and (-not $Create -or -not (Test-QuanticPseudonym $Pseudonym))){throw 'Pseudonyme refuse.'}
  if($Location -cnotmatch '^[A-Za-z]:\\[A-Za-z0-9_. -]+(?:\\[A-Za-z0-9_. -]+)*$'){throw 'Emplacement local refuse.'}
  foreach($part in $Location.Substring(3).Split('\')){
   if($part -in @('.','..') -or $part.EndsWith('.') -or $part.EndsWith(' ')){throw 'Chemin ambigu.'}
  }
  $vault=Join-Path $root 'bin\Vault-PQ-lab.exe'
  if((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ine $TrustedBinarySha256){throw 'Fournisseur natif non approuve.'}
- $operation=if($Create){'--gui-create-synthetic-identity-lab'}else{'--gui-open-synthetic-identity-lab'}
+ $operation=if($Create -and $Pseudonym -ne ''){'--gui-create-local-identity'}elseif($Create){'--gui-create-synthetic-identity-lab'}else{'--gui-open-synthetic-identity-lab'}
  $psi=New-Object Diagnostics.ProcessStartInfo
  $psi.FileName=$vault
- $psi.Arguments=('{0} "{1}"' -f $operation,$Location)
+ $psi.Arguments=if($Pseudonym -ne ''){('{0} "{1}" {2}' -f $operation,$Location,$Pseudonym)}else{('{0} "{1}"' -f $operation,$Location)}
  $psi.WorkingDirectory=(Join-Path $root 'bin')
  $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
  $psi.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
@@ -181,7 +215,10 @@ function Invoke-LocalIdentity([bool]$Create,[string]$Location) {
   $r=ConvertFrom-Json -InputObject $raw
   if($r.labOnly -ne $true -or $r.remotelyEnrolled -ne $false -or
      $r.address -cnotmatch '^[a-z0-9][a-z0-9._-]{2,31}~[0-9a-f]{32}@quantic$'){throw 'Identite non verifiee.'}
-  if($Create){
+  if($Create -and $Pseudonym -ne ''){
+   if($r.status -cne 'local-identity-created-not-enrolled' -or -not $r.address.StartsWith($Pseudonym+'~',[StringComparison]::Ordinal) -or
+      $r.dir -cnotmatch ('^'+[Regex]::Escape($Location)+'\\quantic-test-[0-9a-f]{16}$')){throw 'Creation non confirmee.'}
+  }elseif($Create){
    if($r.status -cne 'synthetic-identity-created-local-only' -or
       $r.dir -cnotmatch ('^'+[Regex]::Escape($Location)+'\\quantic-test-[0-9a-f]{16}$')){throw 'Creation non confirmee.'}
   }elseif($r.status -cne 'synthetic-identity-keys-unlocked-local-only'){throw 'Deverrouillage non confirme.'}
@@ -238,7 +275,9 @@ function Invoke-SyntheticHelper([string]$Mode,[string]$Location,[string]$InputTe
     foreach($item in $result.identities){
      if($item.labOnly -ne $true -or $item.remotelyEnrolled -ne $false -or
         $item.directory -cnotmatch ('^'+[Regex]::Escape($Location)+'\\quantic-test-[0-9a-f]{16}$') -or
-        $item.address -cnotmatch '^alpha~[0-9a-f]{32}@quantic$'){throw 'Registre refuse.'}
+        $item.address -cnotmatch '^[a-z0-9][a-z0-9._-]{2,31}~[0-9a-f]{32}@quantic$' -or
+        $item.address.Substring($item.address.IndexOf('~')+1,16) -cne $item.directory.Substring($item.directory.Length-16) -or
+        ($item.address.StartsWith('alpha~',[StringComparison]::Ordinal) -eq $false -and -not (Test-QuanticPseudonym $item.address.Substring(0,$item.address.IndexOf('~'))))){throw 'Registre refuse.'}
     }
    }
    'share' {
@@ -681,9 +720,11 @@ $script:desktopCreateAction={
  $createIdentity.Enabled=$false
  try{
   $parent=[Environment]::GetFolderPath('LocalApplicationData')
-  $r=Invoke-LocalIdentity $true $parent
+  $pseudonym=Read-QuanticPseudonym
+  if(-not $pseudonym){return}
+  $r=Invoke-LocalIdentity $true $parent $pseudonym
   $script:latestSyntheticDirectory=$r.dir
-  [Windows.Forms.MessageBox]::Show(('Coffre prive cree : '+$r.address+[Environment]::NewLine+'Cliquez sur Ouvrir mon coffre pour tester les deux secrets.'+[Environment]::NewLine+'Aucune inscription distante ou contact cree.'),'Identite fictive creee','OK','Information')|Out-Null
+  [Windows.Forms.MessageBox]::Show(('Votre Quantic ID local est cree : '+$r.address+[Environment]::NewLine+'Il est enregistre sur cet ordinateur seulement, protege par vos deux phrases secretes.'+[Environment]::NewLine+'Aucun compte en ligne ni contact cree. Cliquez sur Ouvrir mon coffre pour le verifier.'),'Quantic ID cree','OK','Information')|Out-Null
  }catch{
   [Windows.Forms.MessageBox]::Show('Creation non confirmee. Un dossier partiel peut subsister : aucune suppression ou reutilisation automatique. Disque NTFS et chemin Windows compatible requis.','Creation refusee','OK','Warning')|Out-Null
  }finally{$createIdentity.Enabled=$true}
@@ -1894,6 +1935,8 @@ $module.SelectedIndex=0
 if ($SelfTest) {
  try {
   if($actions.Count -ne 34 -or $script:shownActions[0].Id -ne 'ComposeDraft' -or $inputName.Visible -or $outputName.Visible -or $createIdentity.Text -notmatch 'identite de test' -or $openIdentity.Text -notmatch 'coffre de test' -or $contactGuide.Text -notmatch 'contact de test'){throw "Dashboard initialization failed"}
+  foreach($good in @('valentin','val.hern','v42',('a'*32))){if(-not (Test-QuanticPseudonym $good)){throw "Pseudonym refused: $good"}}
+  foreach($bad in @('','ab',('a'*33),'Valentin','val entin','-val','val-','va..l','va.-l','val~x','val@quantic','alpha','admin','test','support')){if(Test-QuanticPseudonym $bad){throw "Pseudonym accepted: $bad"}}
   $choice.SelectedIndex=1
   if(-not $inputName.Enabled -or -not $outputName.Enabled){throw "Advanced input fields missing"}
   $a=New-OperationArguments $actions[1] "C:\Quantic Lab\vault" "draft-test.json" "wire-test.json"

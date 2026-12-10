@@ -131,3 +131,35 @@ test('retired URL navigation policy refuses both former domains and arbitrary de
   assert.equal(navigationTarget(url),'deny');
  }
 });
+
+test('Hub first run asks the pseudonym in a native window and keeps passphrases out of PowerShell (HUB-V1 criterion 2)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8');
+ const go=readFileSync(new URL('../labs/quantic-native/vault/identity_pseudonym.go',import.meta.url),'utf8');
+ const first=readFileSync(new URL('../labs/quantic-native/vault/windows_gui_first_run.go',import.meta.url),'utf8');
+ // No secret is ever typed in a terminal or a PowerShell text box.
+ assert.doesNotMatch(ps,/Read-Host|AsSecureString|UseSystemPasswordChar|PasswordChar/);
+ // Same pseudonym rule in PowerShell and Go, including the reserved names.
+ const pattern=ps.match(/\$QuanticPseudonymPattern='([^']+)'/)[1];
+ const psReserved=[...ps.match(/\$QuanticReservedPseudonyms=@\(([^)]*)\)/)[1].matchAll(/'([^']+)'/g)].map(m=>m[1]).sort();
+ const goReserved=[...go.match(/reservedPseudonyms=map\[string\]bool\{([^}]*)\}/)[1].matchAll(/"([^"]+)":true/g)].map(m=>m[1]).sort();
+ assert.deepEqual(psReserved,goReserved);
+ const ok=s=>new RegExp(pattern).test(s)&&!psReserved.includes(s);
+ for(const s of ['valentin','val.hern','quantic_fan','v42','abc','a'.repeat(32)])assert.ok(ok(s),s);
+ for(const s of ['','ab','a'.repeat(33),'Valentin','val entin','..x','-val','val-','val.','val_','va..l','va.-l','été','val\\x','val/x','val"x','val~x','val@quantic','C:\\Temp','alpha','admin','quantic','support','test','root','operateur'])assert.ok(!ok(s),s);
+ // The desktop create action asks the pseudonym first, then hands over to the
+ // native helper, which asks both passphrases in its own windows.
+ const action=ps.slice(ps.indexOf('$script:desktopCreateAction={'),ps.indexOf('$createIdentity.Add_Click($script:desktopCreateAction)'));
+ assert.ok(action.indexOf('Read-QuanticPseudonym')>0);
+ assert.ok(action.indexOf('Read-QuanticPseudonym')<action.indexOf('Invoke-LocalIdentity $true $parent $pseudonym'));
+ assert.match(ps,/'--gui-create-local-identity'/);
+ assert.match(ps,/\$r\.status -cne 'local-identity-created-not-enrolled'/);
+ // Native side: pseudonym refused before any lock or dialog; passphrases only via native windows.
+ const create=first.slice(first.indexOf('func createSyntheticGUIVault'),first.indexOf('func readSyntheticGUIProfile'));
+ assert.ok(create.indexOf('validPseudonym(pseudonym)')<create.indexOf('winLockDirectory'));
+ assert.ok(create.indexOf('winLockDirectory')<create.indexOf('winGUIApprove(question)'));
+ assert.ok(create.indexOf('winGUIApprove(question)')<create.indexOf('guiNewPassword('));
+ const dispatch=first.slice(first.indexOf('func winGUIFirstRun'));
+ assert.ok(dispatch.indexOf('if !validPseudonym(args[3]){return portableRefusal}')<dispatch.indexOf('createSyntheticGUIVault(args[2],args[3])'));
+ assert.match(first,/winGUIPassphrase\(/);
+ assert.doesNotMatch(first,/os\.Stdin|bufio|fmt\.Scan/);
+});
