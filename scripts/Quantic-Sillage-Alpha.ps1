@@ -689,7 +689,7 @@ $quit.SetBounds(556,812,180,42);$form.Controls.Add($quit)
 $quit.DialogResult=[Windows.Forms.DialogResult]::Cancel;$form.CancelButton=$quit
 $form.AcceptButton=$run
 $createIdentity=New-Object Windows.Forms.Button
-$createIdentity.Text='Creer mon identite de test'
+$createIdentity.Text='Creer mon Quantic ID'
 $createIdentity.SetBounds(24,591,712,43)
 $createIdentity.ForeColor=[Drawing.Color]::Black
 $createIdentity.BackColor=[Drawing.Color]::FromArgb(192,212,200)
@@ -1523,7 +1523,7 @@ function Show-DesktopPage([string]$name){
   }
   'Identité' {
    $null=Desktop-Label $body 'Identité numérique' 0 0 810 36 19 $true
-   $lead=Desktop-Label $body 'Créez ou vérifiez votre identité de laboratoire.' 0 40 810 30 10
+   $lead=Desktop-Label $body 'Créez votre Quantic ID local ou ouvrez votre espace.' 0 40 810 30 10
    $lead.ForeColor=$script:desktopColors.Muted
    $idCard=New-Object Windows.Forms.Panel
    $idCard.BackColor=[Drawing.Color]::FromArgb(224,237,252);Set-DesktopRoundedCard $idCard
@@ -1547,7 +1547,7 @@ function Show-DesktopPage([string]$name){
    Set-DesktopIconTile $mark 48
    $mark.BackColor=[Drawing.Color]::FromArgb(214,230,248)
    $null=Desktop-Label $idCard 'Quantic Sillage' 24 19 446 26 14 $true
-   $null=Desktop-Label $idCard 'IDENTITÉ NUMÉRIQUE DE LABORATOIRE' 24 49 446 25 9
+   $null=Desktop-Label $idCard 'IDENTITÉ NUMÉRIQUE LOCALE' 24 49 446 25 9
    $null=Desktop-Label $idCard 'Mon identité locale' 130 87 342 31 16 $true
    $address=if($script:desktopActiveAddress){$script:desktopActiveAddress}else{'Aucune identité locale ouverte.'}
    $script:desktopIdentityAddress=Desktop-Label $idCard $address 130 125 342 65 10
@@ -1557,7 +1557,7 @@ function Show-DesktopPage([string]$name){
    $script:desktopIdentityStatus.ForeColor=$script:desktopColors.Muted
    foreach($control in $idCard.Controls){if($control -is [Windows.Forms.Label] -and $control -ne $mark){$control.BackColor=[Drawing.Color]::Transparent}}
    Desktop-IdentityAction $body 'Ouvrir mon espace' 'Accéder au coffre local' 0xE72E 'session-open' 88
-   Desktop-IdentityAction $body 'Créer une identité' 'Créer un coffre de test' 0xE77B 'create' 152
+   Desktop-IdentityAction $body 'Créer une identité' 'Créer mon Quantic ID local' 0xE77B 'create' 152
    Desktop-IdentityAction $body 'Preuve de possession' 'Répondre au défi signé' 0xE8FB 'proof' 216
    Desktop-IdentityAction $body 'Inscription' 'Préparer une inscription' 0xE8A5 'enroll' 280
    $summary=Desktop-Section $body 0 362 812 110
@@ -1934,7 +1934,7 @@ function Update-DesktopLayout {
 $module.SelectedIndex=0
 if ($SelfTest) {
  try {
-  if($actions.Count -ne 34 -or $script:shownActions[0].Id -ne 'ComposeDraft' -or $inputName.Visible -or $outputName.Visible -or $createIdentity.Text -notmatch 'identite de test' -or $openIdentity.Text -notmatch 'coffre de test' -or $contactGuide.Text -notmatch 'contact de test'){throw "Dashboard initialization failed"}
+  if($actions.Count -ne 34 -or $script:shownActions[0].Id -ne 'ComposeDraft' -or $inputName.Visible -or $outputName.Visible -or $createIdentity.Text -cne 'Creer mon Quantic ID' -or $openIdentity.Text -notmatch 'coffre de test' -or $contactGuide.Text -notmatch 'contact de test'){throw "Dashboard initialization failed"}
   foreach($good in @('valentin','val.hern','v42',('a'*32))){if(-not (Test-QuanticPseudonym $good)){throw "Pseudonym refused: $good"}}
   foreach($bad in @('','ab',('a'*33),'Valentin','val entin','-val','val-','va..l','va.-l','val~x','val@quantic','alpha','admin','test','support')){if(Test-QuanticPseudonym $bad){throw "Pseudonym accepted: $bad"}}
   $choice.SelectedIndex=1
@@ -2089,6 +2089,27 @@ function Quote-AdvancedArg([string]$Value){
  return '"'+$Value+'"'
 }
 $form.Add_Shown({Start-ManagedCarrier})
+# HUB-V1 criterion 2: at the very first launch, when no local Quantic ID exists yet,
+# open the Identity page and start the guided creation (pseudonym, then native passphrase windows).
+# The marker lives outside every Alpha-* build folder, so an update never asks again.
+function Test-QuanticFirstRun {
+ $base=[Environment]::GetFolderPath('LocalApplicationData')
+ $marker=Join-Path $base 'QuanticSillage\hub-first-run.done'
+ if(Test-Path -LiteralPath $marker){return $false}
+ $items=@()
+ try{$items=@((Invoke-SyntheticHelper 'list' $base).identities)}catch{return $false}
+ try{
+  $null=New-Item -ItemType Directory -Force -Path (Split-Path $marker)
+  [IO.File]::WriteAllText($marker,(Get-Date).ToString('o'))
+ }catch{return $false}
+ return ($items.Count -eq 0)
+}
+$firstRunTimer=New-Object Windows.Forms.Timer;$firstRunTimer.Interval=400
+$firstRunTimer.Add_Tick({
+ $firstRunTimer.Stop()
+ if(Test-QuanticFirstRun){Show-DesktopPage 'Identité';Update-DesktopLayout;& $script:desktopCreateAction}
+})
+$form.Add_Shown({$firstRunTimer.Start()})
 $transportTimer=New-Object Windows.Forms.Timer;$transportTimer.Interval=1000
 $transportTimer.Add_Tick({if($script:managedCarrier -and $script:managedCarrier.HasExited){Stop-ManagedCarrier;$notice.Text='Transport arrete | aucun renvoi automatique.'}})
 $transportTimer.Start()
@@ -2117,4 +2138,4 @@ try{
   if($null -eq $child){throw 'Le laboratoire technique ne peut pas demarrer'}
   $child.Dispose()
  }
-}finally{Close-DesktopDocumentSession;$protectionTimer.Stop();$protectionTimer.Dispose();$transportTimer.Stop();$transportTimer.Dispose();Stop-ManagedCarrier;$form.Dispose()}
+}finally{Close-DesktopDocumentSession;$firstRunTimer.Dispose();$protectionTimer.Stop();$protectionTimer.Dispose();$transportTimer.Stop();$transportTimer.Dispose();Stop-ManagedCarrier;$form.Dispose()}

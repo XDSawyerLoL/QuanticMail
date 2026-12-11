@@ -163,3 +163,26 @@ test('Hub first run asks the pseudonym in a native window and keeps passphrases 
  assert.match(first,/winGUIPassphrase\(/);
  assert.doesNotMatch(first,/os\.Stdin|bufio|fmt\.Scan/);
 });
+
+test('Hub first run: no "test" wording in the creation path and guided creation at the very first launch (HUB-V1 criterion 2)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8');
+ const cred=readFileSync(new URL('../labs/quantic-native/vault/windows_gui_credentials.go',import.meta.url),'utf8');
+ // Creation buttons, identity page and the native passphrase windows no longer say "test" / "laboratoire".
+ assert.match(ps,/\$createIdentity\.Text='Creer mon Quantic ID'/);
+ assert.match(ps,/Desktop-IdentityAction \$body 'Créer une identité' 'Créer mon Quantic ID local'/);
+ const identityPage=ps.slice(ps.indexOf("'Identité' {"),ps.indexOf("'Messagerie' {"));
+ assert.ok(identityPage.length>0);
+ assert.doesNotMatch(identityPage,/de test|laboratoire|LABORATOIRE/);
+ const create=ps.slice(ps.indexOf('$script:desktopCreateAction={'),ps.indexOf('$createIdentity.Add_Click($script:desktopCreateAction)'));
+ assert.doesNotMatch(create,/de test|laboratoire/i);
+ assert.doesNotMatch(cred,/Alpha Test|coffre de laboratoire/);
+ // First launch: only when no local identity exists, once (marker outside every Alpha-* build folder),
+ // then the same guided action as the button (pseudonym first, passphrases in native windows).
+ const fr=ps.slice(ps.indexOf('function Test-QuanticFirstRun'),ps.indexOf("$form.Add_Shown({$firstRunTimer.Start()})"));
+ assert.match(fr,/'QuanticSillage\\hub-first-run\.done'/);
+ assert.ok(fr.indexOf('Test-Path -LiteralPath $marker')<fr.indexOf("Invoke-SyntheticHelper 'list' $base"));
+ assert.match(fr,/catch\{return \$false\}/);
+ assert.match(fr,/return \(\$items\.Count -eq 0\)/);
+ assert.match(fr,/if\(Test-QuanticFirstRun\)\{Show-DesktopPage 'Identité';Update-DesktopLayout;& \$script:desktopCreateAction\}/);
+ assert.doesNotMatch(fr,/Alpha-/);
+});
