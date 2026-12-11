@@ -131,7 +131,7 @@
   "vault/windows_enrollment_possession.go": "4d1793fd3b71bf2eed36fcecc66d08b0a4dd9ba67cd21d23087558d16a7c3da6",
   "vault/windows_gui_contact_card.go": "84d9a3488bb2fbcb48fc0529c90f0ab9993d9d6b81d8ea603708aa5220a34b8f",
   "vault/windows_gui_contact_card_test.go": "154eb3b3ef228b150bae1c812526adfa92a053a84661d9379e10fa12e494ee38",
-  "vault/windows_gui_credentials.go": "8d4022e79cbe487ba4dbedbf8fdcd78147e221725fe84ad5ad0140212ad1bf52",
+  "vault/windows_gui_credentials.go": "7c4a6db5035c475e1f45ce67133b0ecebbd3feb6259b1314f45fb9a70be52d37",
   "vault/windows_gui_first_run.go": "f615b52137dc7bc82a4d09dbde280bd9ecc6527779879dba5e45b40557560fb5",
   "vault/windows_gui_first_run_test.go": "a6e9ff04abb3a34e943585244144882c33095ba146ef7ba64790b2d36586197b",
   "vault/windows_gui_preflight.go": "edb14486127daaf08ef86058071b76b2b1dd071de4c6b0889f0a99b812c1573d",
