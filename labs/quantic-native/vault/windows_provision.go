@@ -53,7 +53,7 @@ func winProvisionVaultLocal(dir,app,quorum,addr string,pw,pqPassword,controller 
 }
 func windowsVaultCLI(args []string)(bool,error){
  if len(args)>1&&args[1]=="--gui-document-session-lab"{return true,windowsDocumentSessionCLI(args)}
- if len(args)>1&&(args[1]=="--gui-document-list-lab"||args[1]=="--gui-document-import-lab"||args[1]=="--gui-document-export-lab"){return true,windowsDocumentCLI(args)}
+ if len(args)>1&&(args[1]=="--gui-document-list-lab"||args[1]=="--gui-document-import-lab"||args[1]=="--gui-document-export-lab"||args[1]=="--gui-document-delete-lab"){return true,windowsDocumentCLI(args)}
  if len(args)>1&&args[1]=="--gui-save-encrypted-draft-lab"{return true,windowsSaveEncryptedDraftCLI(args)}
  if len(args)>1&&args[1]=="--gui-import-mailbox-activation-lab"{return true,windowsActivationCLI(args)}
  if len(args)>1&&args[1]=="--gui-prepare-mailbox-credential-lab"{return true,windowsMailboxCredentialCLI(args)}
@@ -62,7 +62,7 @@ func windowsVaultCLI(args []string)(bool,error){
  if len(args)>1&&args[1]=="--gui-prepare-enrollment-claim-lab"{return true,windowsPrepareEnrollmentCLI(args)}
  if len(args)>1&&(args[1]=="--gui-share-synthetic-contact-card-lab"||args[1]=="--gui-add-synthetic-contact-candidate-lab"){return true,winGUIContactCard(args)}
  if len(args)>1&&args[1]=="--gui-list-synthetic-identities-lab"{return true,winGUIListSyntheticVaults(args)}
- if len(args)>1&&(args[1]=="--gui-create-synthetic-identity-lab"||args[1]=="--gui-open-synthetic-identity-lab"){return true,winGUIFirstRun(args)}
+ if len(args)>1&&(args[1]=="--gui-create-synthetic-identity-lab"||args[1]=="--gui-create-local-identity"||args[1]=="--gui-open-synthetic-identity-lab"){return true,winGUIFirstRun(args)}
  if len(args)>1 && args[1]=="--gui-credential-preflight-lab" {return true,winGUIPreflight(args)}
  if handled,e:=winMigrationIO(args);handled{return true,e}
  if handled,e:=windowsPayCLI(args);handled{return true,e}

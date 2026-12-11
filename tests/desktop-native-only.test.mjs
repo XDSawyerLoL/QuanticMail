@@ -96,6 +96,32 @@ test('real native Windows Alpha installer uses pinned native GUI and explicit sa
  assert.match(launcher,/Test-Windows-PQ-Package\.ps1/);
  assert.match(launcher,/Get-FileHash/);
 });
+test('Hub installer updates version to version without touching private vaults',()=>{
+ const nsi=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.nsi',import.meta.url),'utf8');
+ const ci=readFileSync(new URL('../.github/workflows/native-vault-lab.yml',import.meta.url),'utf8');
+ // Per-user Apps & features entry, removed only by the build it describes.
+ assert.match(nsi,/!define UNINST_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\QuanticSillageHub"/);
+ assert.match(nsi,/RequestExecutionLevel user/);
+ assert.doesNotMatch(nsi,/HKLM/);
+ assert.match(nsi,/StrCmp \$3 "\$\{BUILD_ID\}" 0 keep_entry\s+DeleteRegKey HKCU "\$\{UNINST_KEY\}"/);
+ // Older builds are retired only after the new one is complete, only inside
+ // Alpha-* build folders, through their own inventory uninstaller.
+ const code=nsi.split('\n').filter(l=>!l.trim().startsWith(';')).join('\n');
+ const section=code.slice(code.indexOf('Section "Quantic Sillage laboratory"'),code.indexOf('Section "Uninstall"'));
+ assert.ok(section.includes('Call RetireOlderBuilds'));
+ assert.ok(section.indexOf('Call RetireOlderBuilds')>section.lastIndexOf('CreateShortCut'));
+ assert.match(nsi,/FindFirst \$R0 \$R1 "\$LOCALAPPDATA\\QuanticSillage\\Alpha-\*"/);
+ assert.match(nsi,/StrCmp \$R1 "Alpha-\$\{BUILD_ID\}" retire_next/);
+ assert.match(nsi,/IntOp \$R4 \$R3 & 0x400/);
+ assert.match(nsi,/ExecWait '"\$R2\\\$\{BUILD_UNINSTALLER\}" \/S _\?=\$R2' \$R5/);
+ assert.match(nsi,/StrCmp \$R5 "0" 0 retire_keep/);
+ // Never a recursive deletion and never the vault location.
+ assert.doesNotMatch(code,/RMDir \/r|quantic-test-/);
+ // CI proves the update on Windows, including vault integrity.
+ assert.match(ci,/branches: \[main, "feat\/\*\*", "fix\/\*\*", "hub\/\*\*"\]/);
+ assert.match(ci,/Verify Alpha update keeps the private vault and retires the older build/);
+ assert.match(ci,/Private vault changed during update/);
+});
 
 test('retired URL navigation policy refuses both former domains and arbitrary deep links',()=>{
  const {MAIL_ORIGIN,PORTAL_ORIGIN,navigationTarget}=require('../desktop/navigation-policy.cjs');
@@ -104,4 +130,92 @@ test('retired URL navigation policy refuses both former domains and arbitrary de
  for(const url of ['https://quanticmail.onrender.com','https://mediumorchid-badger-314305.hostingersite.com','https://quanticmail.onrender.com/mail','file:///C:/vault','http://localhost:3000',null,undefined]){
   assert.equal(navigationTarget(url),'deny');
  }
+});
+
+test('Hub first run asks the pseudonym in a native window and keeps passphrases out of PowerShell (HUB-V1 criterion 2)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8');
+ const go=readFileSync(new URL('../labs/quantic-native/vault/identity_pseudonym.go',import.meta.url),'utf8');
+ const first=readFileSync(new URL('../labs/quantic-native/vault/windows_gui_first_run.go',import.meta.url),'utf8');
+ // No secret is ever typed in a terminal or a PowerShell text box.
+ assert.doesNotMatch(ps,/Read-Host|AsSecureString|UseSystemPasswordChar|PasswordChar/);
+ // Same pseudonym rule in PowerShell and Go, including the reserved names.
+ const pattern=ps.match(/\$QuanticPseudonymPattern='([^']+)'/)[1];
+ const psReserved=[...ps.match(/\$QuanticReservedPseudonyms=@\(([^)]*)\)/)[1].matchAll(/'([^']+)'/g)].map(m=>m[1]).sort();
+ const goReserved=[...go.match(/reservedPseudonyms=map\[string\]bool\{([^}]*)\}/)[1].matchAll(/"([^"]+)":true/g)].map(m=>m[1]).sort();
+ assert.deepEqual(psReserved,goReserved);
+ const ok=s=>new RegExp(pattern).test(s)&&!psReserved.includes(s);
+ for(const s of ['valentin','val.hern','quantic_fan','v42','abc','a'.repeat(32)])assert.ok(ok(s),s);
+ for(const s of ['','ab','a'.repeat(33),'Valentin','val entin','..x','-val','val-','val.','val_','va..l','va.-l','été','val\\x','val/x','val"x','val~x','val@quantic','C:\\Temp','alpha','admin','quantic','support','test','root','operateur'])assert.ok(!ok(s),s);
+ // The desktop create action asks the pseudonym first, then hands over to the
+ // native helper, which asks both passphrases in its own windows.
+ const action=ps.slice(ps.indexOf('$script:desktopCreateAction={'),ps.indexOf('$createIdentity.Add_Click($script:desktopCreateAction)'));
+ assert.ok(action.indexOf('Read-QuanticPseudonym')>0);
+ assert.ok(action.indexOf('Read-QuanticPseudonym')<action.indexOf('Invoke-LocalIdentity $true $parent $pseudonym'));
+ assert.match(ps,/'--gui-create-local-identity'/);
+ assert.match(ps,/\$r\.status -cne 'local-identity-created-not-enrolled'/);
+ // Native side: pseudonym refused before any lock or dialog; passphrases only via native windows.
+ const create=first.slice(first.indexOf('func createSyntheticGUIVault'),first.indexOf('func readSyntheticGUIProfile'));
+ assert.ok(create.indexOf('validPseudonym(pseudonym)')<create.indexOf('winLockDirectory'));
+ assert.ok(create.indexOf('winLockDirectory')<create.indexOf('winGUIApprove(question)'));
+ assert.ok(create.indexOf('winGUIApprove(question)')<create.indexOf('guiNewPassword('));
+ const dispatch=first.slice(first.indexOf('func winGUIFirstRun'));
+ assert.ok(dispatch.indexOf('if !validPseudonym(args[3]){return portableRefusal}')<dispatch.indexOf('createSyntheticGUIVault(args[2],args[3])'));
+ assert.match(first,/winGUIPassphrase\(/);
+ assert.doesNotMatch(first,/os\.Stdin|bufio|fmt\.Scan/);
+});
+
+test('Hub first run: no "test" wording in the creation path and guided creation at the very first launch (HUB-V1 criterion 2)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8');
+ const cred=readFileSync(new URL('../labs/quantic-native/vault/windows_gui_credentials.go',import.meta.url),'utf8');
+ // Creation buttons, identity page and the native passphrase windows no longer say "test" / "laboratoire".
+ assert.match(ps,/\$createIdentity\.Text='Creer mon Quantic ID'/);
+ assert.match(ps,/Desktop-IdentityAction \$body 'Créer une identité' 'Créer mon Quantic ID local'/);
+ const identityPage=ps.slice(ps.indexOf("'Identité' {"),ps.indexOf("'Messagerie' {"));
+ assert.ok(identityPage.length>0);
+ assert.doesNotMatch(identityPage,/de test|laboratoire|LABORATOIRE/);
+ const create=ps.slice(ps.indexOf('$script:desktopCreateAction={'),ps.indexOf('$createIdentity.Add_Click($script:desktopCreateAction)'));
+ assert.doesNotMatch(create,/de test|laboratoire/i);
+ assert.doesNotMatch(cred,/Alpha Test|coffre de laboratoire/);
+ // First launch: only when no local identity exists, once (marker outside every Alpha-* build folder),
+ // then the same guided action as the button (pseudonym first, passphrases in native windows).
+ const fr=ps.slice(ps.indexOf('function Test-QuanticFirstRun'),ps.indexOf("$form.Add_Shown({$firstRunTimer.Start()})"));
+ assert.match(fr,/'QuanticSillage\\hub-first-run\.done'/);
+ assert.ok(fr.indexOf('Test-Path -LiteralPath $marker')<fr.indexOf("Invoke-SyntheticHelper 'list' $base"));
+ assert.match(fr,/catch\{return \$false\}/);
+ assert.match(fr,/return \(\$items\.Count -eq 0\)/);
+ assert.match(fr,/if\(Test-QuanticFirstRun\)\{Show-DesktopPage 'Identité';Update-DesktopLayout;& \$script:desktopCreateAction\}/);
+ assert.doesNotMatch(fr,/Alpha-/);
+});
+
+test('Hub vault: delete an encrypted document for real, confirmed by the native vault, and no "test" wording on the vault page (HUB-V1 criterion 3)',()=>{
+ // Windows checkouts may use CRLF: anchors below rely on \n.
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const go=readFileSync(new URL('../labs/quantic-native/vault/windows_document_custody.go',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const prov=readFileSync(new URL('../labs/quantic-native/vault/windows_provision.go',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ // Desktop: a Supprimer button wired to the session "delete" operation, expecting the native "deleted" status.
+ assert.match(ps,/Desktop-Button \$panel 'Supprimer' 'doc-delete'/);
+ assert.match(ps,/'doc-delete' \{Start-DesktopDocument 'delete';return\}/);
+ assert.match(ps,/'delete'\{'deleted'\}/);
+ const del=ps.slice(ps.indexOf("   'delete' {"),ps.indexOf("'Action non confirmée : accès, chemin ou limites du coffre."));
+ assert.ok(del.length>0);
+ assert.ok(del.indexOf("MessageBox]::Show")<del.indexOf("Invoke-DesktopDocument 'delete'"));
+ assert.doesNotMatch(del,/Remove-Item|\.Delete\(|del /);
+ // The vault page and its home card no longer say "test" / "laboratoire".
+ const page=ps.slice(ps.indexOf("  'Coffre-fort' {"),ps.indexOf("  'Protection' {"));
+ assert.ok(page.length>0);
+ assert.doesNotMatch(page,/de test|laboratoire/i);
+ assert.doesNotMatch(ps,/documents chiffrés de test|édition de test|fichiers de test|identité (locale )?de laboratoire/);
+ // Native: delete is in session scope, authenticates before asking, and removes only the authenticated handle.
+ assert.match(go,/case "delete":op="--gui-document-delete-lab"/);
+ assert.match(prov,/"--gui-document-delete-lab"\)\{return true,windowsDocumentCLI\(args\)\}/);
+ const exec=go.slice(go.indexOf('case "--gui-document-delete-lab":\n  //'),go.indexOf('return json.NewEncoder(out).Encode(map[string]any{"labOnly":true,"status":"deleted"})'));
+ assert.ok(exec.length>0);
+ assert.ok(exec.indexOf('readDocument(')<exec.indexOf('approve(op)'));
+ assert.ok(exec.indexOf('approve(op)')<exec.indexOf('deleteDocument('));
+ const fn=go.slice(go.indexOf('func deleteDocument('),go.indexOf('func windowsDocumentCLI('));
+ assert.ok(fn.indexOf('openDocument(')>0&&fn.indexOf('openDocument(')<fn.indexOf('documentSetFileInformation.Call('));
+ assert.match(fn,/openReparsePoint/);
+ assert.match(fn,/NumberOfLinks!=1/);
+ assert.doesNotMatch(fn,/os\.Remove|RemoveAll|DeleteFile\(/);
+ assert.doesNotMatch(del+page+fn,/inviolable|certifi|brevet/i);
 });
