@@ -1029,10 +1029,11 @@ function Invoke-DesktopAction([string]$tag){
   'credential' {Invoke-DesktopNativeAction 'PrepareMailboxCredential';return}
   'activation' {Invoke-DesktopNativeAction 'ImportMailboxActivation';return}
   'session-lock' {Close-DesktopDocumentSession;return}
-  'session-open' {try{$null=Open-DesktopDocumentSession}catch{[Windows.Forms.MessageBox]::Show('Ouverture non confirmée. Préparez une identité de laboratoire dans Identité.','Quantic Sillage','OK','Warning')|Out-Null};return}
+  'session-open' {try{$null=Open-DesktopDocumentSession}catch{[Windows.Forms.MessageBox]::Show('Ouverture non confirmée. Créez d''abord votre Quantic ID dans Identité.','Quantic Sillage','OK','Warning')|Out-Null};return}
   'doc-import' {Start-DesktopDocument 'import';return}
   'doc-list' {Start-DesktopDocument 'list';return}
   'doc-export' {Start-DesktopDocument 'export';return}
+  'doc-delete' {Start-DesktopDocument 'delete';return}
   'pay-demo' {Start-DesktopPayDemo;return}
   'refresh-protection' {Refresh-DesktopProtection;return}
   'sentinel-enable' {Set-DesktopSentinelProtection $true;return}
@@ -1302,13 +1303,13 @@ function Choose-DesktopEnrollment {
  $r=Invoke-EnrollmentNative 'list' $parent
  if($r.status -cne 'pending-enrollment-candidates-only' -or $r.candidates.Count -gt 32){throw 'Registre non reconnu'}
  $items=@($r.candidates)
- if($items.Count -eq 0){throw 'Préparez une identité de laboratoire dans Identité.'}
+ if($items.Count -eq 0){throw 'Créez d''abord votre Quantic ID dans Identité.'}
  foreach($item in $items){
   if($item.directory -cnotmatch ('^'+[Regex]::Escape($parent)+'\\quantic-enroll-[0-9a-f]{16}$') -or $item.address -cnotmatch '^[a-z0-9][a-z0-9._-]{2,31}~[0-9a-f]{32}@quantic$'){throw 'Identité non reconnue'}
  }
  $dlg=New-Object Windows.Forms.Form
  $dlg.Text='Ouvrir mon espace documentaire';$dlg.StartPosition='CenterParent';$dlg.ClientSize=New-Object Drawing.Size(560,180)
- $null=Desktop-Label $dlg 'Sélectionnez une identité locale de laboratoire.' 20 15 520 36 11
+ $null=Desktop-Label $dlg 'Sélectionnez votre Quantic ID local.' 20 15 520 36 11
  $list=New-Object Windows.Forms.ComboBox;$list.DropDownStyle='DropDownList';$list.SetBounds(20,57,520,35)
  foreach($item in $items){$null=$list.Items.Add([string]$item.address)}
  $list.SelectedIndex=0;$dlg.Controls.Add($list)
@@ -1366,7 +1367,7 @@ function Invoke-DesktopDocument([string]$mode,[string]$path='', [string]$id='', 
   $line=$p.StandardOutput.ReadLineAsync()
   if(-not $line.Wait(240000) -or -not $line.Result -or $line.Result.Length -gt 65536){throw 'Session interrompue'}
   $r=$line.Result|ConvertFrom-Json
-  $expected=switch($mode){'list'{'listed'};'import'{'imported'};'export'{'exported'};'mail-list'{'mail-listed'};'mail-open'{'mail-opened'}}
+  $expected=switch($mode){'list'{'listed'};'import'{'imported'};'export'{'exported'};'delete'{'deleted'};'mail-list'{'mail-listed'};'mail-open'{'mail-opened'}}
   if($r.labOnly -ne $true -or ($r.status -cne $expected -and -not ($mode -eq 'import' -and $r.status -ceq 'partial'))){throw 'Opération non confirmée'}
   return $r
  }catch{Close-DesktopDocumentSession;throw}
@@ -1377,7 +1378,7 @@ function Start-DesktopDocument([string]$mode){
   switch($mode){
    'import' {
     $picker=New-Object Windows.Forms.OpenFileDialog
-    $picker.Title='Choisir jusqu''à 8 fichiers de test (8 Mio chacun maximum)'
+    $picker.Title='Choisir jusqu''à 8 fichiers (8 Mio chacun maximum)'
     $picker.CheckFileExists=$true;$picker.Multiselect=$true
     try{if($picker.ShowDialog($form) -ne 'OK'){return};$paths=@($picker.FileNames)}finally{$picker.Dispose()}
     if($paths.Count -lt 1 -or $paths.Count -gt 8){throw 'Sélection hors limites'}
@@ -1414,10 +1415,20 @@ function Start-DesktopDocument([string]$mode){
     $null=Invoke-DesktopDocument 'export' $path $id
     $script:desktopDocumentStatus.Text='Copie déchiffrée récupérée dans un dossier privé neuf. Le coffre conserve sa copie chiffrée.'
    }
+   'delete' {
+    $i=if($script:desktopDocuments.SelectedIndices.Count -eq 1){$script:desktopDocuments.SelectedIndices[0]}else{-1}
+    if($i -lt 0 -or $i -ge $script:desktopDocumentIDs.Count){throw 'Consultez et sélectionnez un document avant de le supprimer.'}
+    $name=[string]$script:desktopDocuments.Items[$i].Text
+    # The native vault asks for its own confirmation; this window only names the document.
+    if([Windows.Forms.MessageBox]::Show(('Supprimer « {0} » du coffre ? Les copies déjà récupérées ne sont pas touchées.' -f $name),'Quantic Sillage','YesNo','Warning','Button2') -ne 'Yes'){return}
+    $null=Invoke-DesktopDocument 'delete' '' $script:desktopDocumentIDs[$i]
+    Start-DesktopDocument 'list'
+    $script:desktopDocumentStatus.Text=('« {0} » supprimé du coffre. Sa copie chiffrée a été retirée de cet ordinateur.' -f $name)
+   }
   }
  }catch{
   if($mode -eq 'list'){Close-DesktopDocumentSession;Set-DesktopEmptyState $script:desktopDocumentEmpty 'Inventaire non confirmé' $true}
-  $script:desktopDocumentStatus.Text='Action non confirmée : accès, chemin ou limites du laboratoire. Aucun écrasement demandé.'
+  $script:desktopDocumentStatus.Text='Action non confirmée : accès, chemin ou limites du coffre. Aucun écrasement demandé.'
  }
 }
 
@@ -1517,7 +1528,7 @@ function Show-DesktopPage([string]$name){
    Desktop-HomeCard $body 'Identité' 'Votre identité numérique locale.' 'Mon identité' 'Identité' 0xE77B 0 245
    Desktop-HomeCard $body 'Messagerie' 'Vos échanges et vos contacts.' 'Mes messages' 'Messagerie' 0xE715 276 245
    Desktop-HomeCard $body 'Paiements' 'Simulation sans argent réel.' 'Mes paiements' 'Paiements' 0xE8C7 552 245
-   Desktop-HomeCard $body 'Coffre-fort' 'Vos documents chiffrés de test.' 'Mon coffre' 'Coffre-fort' 0xE72E 0 399
+   Desktop-HomeCard $body 'Coffre-fort' 'Vos documents chiffrés, sur cet ordinateur.' 'Mon coffre' 'Coffre-fort' 0xE72E 0 399
    Desktop-HomeCard $body 'Protection' 'Surveillance des sauvegardes.' 'Ma protection' 'Protection' 0xEA18 276 399
    Desktop-HomeCard $body 'État de l''espace' 'Consulter les signaux locaux.' 'Voir la protection' 'Protection' 0xE9D9 552 399
   }
@@ -1664,7 +1675,7 @@ function Show-DesktopPage([string]$name){
    $script:desktopPayResult.ForeColor=$script:desktopColors.Muted
   }
   'Coffre-fort' {
-   $lead=Desktop-Label $body 'Vos documents de test, chiffrés et sous votre contrôle.' 0 0 812 30 10
+   $lead=Desktop-Label $body 'Vos documents chiffrés, gardés sur cet ordinateur.' 0 0 812 30 10
    $lead.ForeColor=$script:desktopColors.Muted
    $storage=Desktop-Section $body 0 44 812 135
    $script:desktopStorageRing=New-Object Windows.Forms.Panel
@@ -1707,8 +1718,9 @@ function Show-DesktopPage([string]$name){
    $script:desktopDocumentEmpty.Add_SizeChanged({param($sender,$e) Set-DesktopButtonRegion $sender})
    $script:desktopDocumentEmpty.BringToFront()
    $script:desktopDocumentIDs=@()
-   $null=Desktop-Button $panel 'Actualiser' 'doc-list' 18 180 370 35 $false
-   $null=Desktop-Button $panel 'Récupérer la copie' 'doc-export' 404 180 390 35 $false
+   $null=Desktop-Button $panel 'Actualiser' 'doc-list' 18 180 244 35 $false
+   $null=Desktop-Button $panel 'Récupérer la copie' 'doc-export' 274 180 254 35 $false
+   $null=Desktop-Button $panel 'Supprimer' 'doc-delete' 540 180 254 35 $false
    $script:desktopDocumentStatus=Desktop-Label $panel 'Coffre fermé. Ouvrez votre espace pour consulter les documents.' 18 224 776 32 9
   }
   'Protection' {
@@ -1723,7 +1735,7 @@ function Show-DesktopPage([string]$name){
    $script:desktopProtectionTime=Desktop-Label $panel '' 100 108 500 23 9
    $null=Desktop-Button $panel 'Actualiser' 'refresh-protection' 622 103 170 27 $false
    Desktop-SettingRow $body 'Sécurité de l''appareil' 'Diagnostic antivirus complet non disponible.' 0xE83D 182
-   Desktop-SettingRow $body 'Confidentialité' 'Coffre documentaire local chiffré · édition de test.' 0xE72E 256 'Mon coffre' 'Coffre-fort'
+   Desktop-SettingRow $body 'Confidentialité' 'Coffre documentaire local chiffré.' 0xE72E 256 'Mon coffre' 'Coffre-fort'
    Desktop-SettingRow $body 'Conformité européenne' 'Aucune certification officielle à ce stade.' 0xEA18 330
    Desktop-SettingRow $body 'Protection des accès' 'Ouverture temporaire du coffre local par deux secrets.' 0xE72E 404 'Verrouiller' 'session-lock'
    $null=Desktop-Button $body 'Activer Sentinel' 'sentinel-enable' 0 482 396 34 $true

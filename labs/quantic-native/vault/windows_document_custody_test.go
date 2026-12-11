@@ -90,14 +90,67 @@ func TestWindowsDocumentSession(t *testing.T){
  var r enrollmentRequest
  input:="{\"operation\":\"list\",\"request\":{}}\n{\"operation\":\"list\",\"request\":{}}\n{\"operation\":\"lock\",\"request\":{}}\n"
  var out bytes.Buffer
- if e:=serveDocumentSession(dir,r,key,strings.NewReader(input),&out,time.Second,func()bool{return false});e!=nil{t.Fatal(e)}
+ if e:=serveDocumentSession(dir,r,key,strings.NewReader(input),&out,time.Second,func(string)bool{return false});e!=nil{t.Fatal(e)}
  if strings.Count(out.String(),"\"status\":\"listed\"")!=2||strings.Count(out.String(),"document-session-ready")!=1{t.Fatal("unexpected session responses",out.String())}
  out.Reset()
- if e:=serveDocumentSession(dir,r,key,strings.NewReader("{\"operation\":\"send\",\"request\":{}}\n"),&out,time.Second,func()bool{return false});e==nil{t.Fatal("out of scope operation accepted")}
+ if e:=serveDocumentSession(dir,r,key,strings.NewReader("{\"operation\":\"send\",\"request\":{}}\n"),&out,time.Second,func(string)bool{return false});e==nil{t.Fatal("out of scope operation accepted")}
  pipe,w:=io.Pipe();defer pipe.Close();defer w.Close()
  out.Reset()
  finished:=make(chan error,1)
- go func(){finished<-serveDocumentSession(dir,r,key,pipe,&out,20*time.Millisecond,func()bool{return false})}()
+ go func(){finished<-serveDocumentSession(dir,r,key,pipe,&out,20*time.Millisecond,func(string)bool{return false})}()
  select{case e:=<-finished:if e!=nil{t.Fatal(e)};case <-time.After(time.Second):t.Fatal("expired session kept waiting")}
  if strings.Contains(out.String(),"\"status\":\"listed\""){t.Fatal("unexpected operation")}
+}
+
+
+func TestWindowsDocumentDelete(t *testing.T){
+ parent:=t.TempDir()
+ pw:=[]byte("synthetic device classical password")
+ pq:=[]byte("synthetic device postquantum password")
+ owner:=[]byte("synthetic independent owner password")
+ _,dir,e:=prepareWindowsEnrollmentVault(parent,"deldocs",strings.Repeat("d",64),pw,pq,owner)
+ if e!=nil{t.Fatal(e)}
+ r,e:=readPendingEnrollment(dir);if e!=nil{t.Fatal(e)}
+ draft,e:=readLocalCustody(dir,"draft",r,pw,pq);if e!=nil{t.Fatal(e)};defer clear(draft)
+ key,e:=documentKey(draft,r);if e!=nil{t.Fatal(e)};defer clear(key)
+ keep,e:=addDocument(dir,key,r,documentPayload{"keep.txt",[]byte("kept synthetic content")});if e!=nil{t.Fatal(e)}
+ gone,e:=addDocument(dir,key,r,documentPayload{"gone.txt",[]byte("removed synthetic content")});if e!=nil{t.Fatal(e)}
+ exported,e:=exportDocument(parent,gone.ID,documentPayload{"gone.txt",[]byte("removed synthetic content")});if e!=nil{t.Fatal(e)}
+ run:=func(op,id string,approve bool)(string,error){
+  var out bytes.Buffer
+  e:=executeDocument(op,dir,key,r,documentRequest{ID:id},&out,func(string)bool{return approve})
+  return out.String(),e
+ }
+ // Refusals leave every record in place.
+ if _,e=run("--gui-document-delete-lab",gone.ID,false);e==nil{t.Fatal("delete without confirmation accepted")}
+ if _,e=os.Lstat(documentFile(dir,gone.ID));e!=nil{t.Fatal("record removed without confirmation")}
+ if e=deleteDocument(dir,gone.ID,bytes.Repeat([]byte{9},32),r);e==nil{t.Fatal("wrong key deleted a record")}
+ if _,e=os.Lstat(documentFile(dir,gone.ID));e!=nil{t.Fatal("record removed with wrong key")}
+ if _,e=run("--gui-document-delete-lab",strings.Repeat("e",32),true);e==nil{t.Fatal("missing record accepted")}
+ bad:=documentRequest{ID:"../"+gone.ID}
+ if validateDocumentRequest("--gui-document-delete-lab",&bad)==nil{t.Fatal("traversal accepted")}
+ withPath:=documentRequest{ID:gone.ID,Path:parent}
+ if validateDocumentRequest("--gui-document-delete-lab",&withPath)==nil{t.Fatal("path accepted for delete")}
+ // A record copied under another id does not authenticate and is kept.
+ forged:=strings.Repeat("f",32)
+ raw,e:=readDocumentBytes(documentFile(dir,gone.ID),documentRecordMax);if e!=nil{t.Fatal(e)}
+ if e=writeDocumentBytes(documentFile(dir,forged),raw,documentRecordMax);e!=nil{t.Fatal(e)}
+ if _,e=run("--gui-document-delete-lab",forged,true);e==nil{t.Fatal("substituted record deleted")}
+ if _,e=os.Lstat(documentFile(dir,forged));e!=nil{t.Fatal("substituted record removed")}
+ if e=os.Remove(documentFile(dir,forged));e!=nil{t.Fatal(e)}
+ // Confirmed delete removes exactly one record.
+ out,e:=run("--gui-document-delete-lab",gone.ID,true)
+ if e!=nil||!strings.Contains(out,"\"status\":\"deleted\""){t.Fatal("delete failed",e,out)}
+ if _,e=os.Lstat(documentFile(dir,gone.ID));!os.IsNotExist(e){t.Fatal("record still present")}
+ ids,e:=documentIDs(dir);if e!=nil||len(ids)!=1||ids[0]!=keep.ID{t.Fatal("inventory after delete",ids,e)}
+ kept,e:=readDocument(dir,keep.ID,key,r);if e!=nil||string(kept.Data)!="kept synthetic content"{t.Fatal("other document changed",e)}
+ exportedCopy,e:=readDocumentBytes(filepath.Join(exported,"gone.txt"),documentMax)
+ if e!=nil||string(exportedCopy)!="removed synthetic content"{t.Fatal("exported copy touched",e)}
+ if _,e=run("--gui-document-delete-lab",gone.ID,true);e==nil{t.Fatal("second delete accepted")}
+ // Session: delete is in scope, refusals are reported, nothing else runs.
+ var sess bytes.Buffer
+ input:="{\"operation\":\"delete\",\"request\":{\"id\":\""+keep.ID+"\"}}\n{\"operation\":\"lock\",\"request\":{}}\n"
+ if e=serveDocumentSession(dir,r,key,strings.NewReader(input),&sess,time.Minute,func(op string)bool{return op=="--gui-document-delete-lab"});e!=nil{t.Fatal(e)}
+ if !strings.Contains(sess.String(),"\"status\":\"deleted\""){t.Fatal("session delete failed",sess.String())}
+ if ids,e=documentIDs(dir);e!=nil||len(ids)!=0{t.Fatal("session inventory",ids,e)}
 }

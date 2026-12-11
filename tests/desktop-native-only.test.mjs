@@ -186,3 +186,35 @@ test('Hub first run: no "test" wording in the creation path and guided creation 
  assert.match(fr,/if\(Test-QuanticFirstRun\)\{Show-DesktopPage 'Identité';Update-DesktopLayout;& \$script:desktopCreateAction\}/);
  assert.doesNotMatch(fr,/Alpha-/);
 });
+
+test('Hub vault: delete an encrypted document for real, confirmed by the native vault, and no "test" wording on the vault page (HUB-V1 criterion 3)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8');
+ const go=readFileSync(new URL('../labs/quantic-native/vault/windows_document_custody.go',import.meta.url),'utf8');
+ const prov=readFileSync(new URL('../labs/quantic-native/vault/windows_provision.go',import.meta.url),'utf8');
+ // Desktop: a Supprimer button wired to the session "delete" operation, expecting the native "deleted" status.
+ assert.match(ps,/Desktop-Button \$panel 'Supprimer' 'doc-delete'/);
+ assert.match(ps,/'doc-delete' \{Start-DesktopDocument 'delete';return\}/);
+ assert.match(ps,/'delete'\{'deleted'\}/);
+ const del=ps.slice(ps.indexOf("   'delete' {"),ps.indexOf("'Action non confirmée : accès, chemin ou limites du coffre."));
+ assert.ok(del.length>0);
+ assert.ok(del.indexOf("MessageBox]::Show")<del.indexOf("Invoke-DesktopDocument 'delete'"));
+ assert.doesNotMatch(del,/Remove-Item|\.Delete\(|del /);
+ // The vault page and its home card no longer say "test" / "laboratoire".
+ const page=ps.slice(ps.indexOf("  'Coffre-fort' {"),ps.indexOf("  'Protection' {"));
+ assert.ok(page.length>0);
+ assert.doesNotMatch(page,/de test|laboratoire/i);
+ assert.doesNotMatch(ps,/documents chiffrés de test|édition de test|fichiers de test|identité (locale )?de laboratoire/);
+ // Native: delete is in session scope, authenticates before asking, and removes only the authenticated handle.
+ assert.match(go,/case "delete":op="--gui-document-delete-lab"/);
+ assert.match(prov,/"--gui-document-delete-lab"\)\{return true,windowsDocumentCLI\(args\)\}/);
+ const exec=go.slice(go.indexOf('case "--gui-document-delete-lab":\n  //'),go.indexOf('return json.NewEncoder(out).Encode(map[string]any{"labOnly":true,"status":"deleted"})'));
+ assert.ok(exec.length>0);
+ assert.ok(exec.indexOf('readDocument(')<exec.indexOf('approve(op)'));
+ assert.ok(exec.indexOf('approve(op)')<exec.indexOf('deleteDocument('));
+ const fn=go.slice(go.indexOf('func deleteDocument('),go.indexOf('func windowsDocumentCLI('));
+ assert.ok(fn.indexOf('openDocument(')>0&&fn.indexOf('openDocument(')<fn.indexOf('documentSetFileInformation.Call('));
+ assert.match(fn,/openReparsePoint/);
+ assert.match(fn,/NumberOfLinks!=1/);
+ assert.doesNotMatch(fn,/os\.Remove|RemoveAll|DeleteFile\(/);
+ assert.doesNotMatch(del+page+fn,/inviolable|certifi|brevet/i);
+});
