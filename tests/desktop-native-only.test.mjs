@@ -188,9 +188,10 @@ test('Hub first run: no "test" wording in the creation path and guided creation 
 });
 
 test('Hub vault: delete an encrypted document for real, confirmed by the native vault, and no "test" wording on the vault page (HUB-V1 criterion 3)',()=>{
- const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8');
- const go=readFileSync(new URL('../labs/quantic-native/vault/windows_document_custody.go',import.meta.url),'utf8');
- const prov=readFileSync(new URL('../labs/quantic-native/vault/windows_provision.go',import.meta.url),'utf8');
+ // Windows checkouts may use CRLF: anchors below rely on \n.
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const go=readFileSync(new URL('../labs/quantic-native/vault/windows_document_custody.go',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const prov=readFileSync(new URL('../labs/quantic-native/vault/windows_provision.go',import.meta.url),'utf8').replace(/\r\n/g,'\n');
  // Desktop: a Supprimer button wired to the session "delete" operation, expecting the native "deleted" status.
  assert.match(ps,/Desktop-Button \$panel 'Supprimer' 'doc-delete'/);
  assert.match(ps,/'doc-delete' \{Start-DesktopDocument 'delete';return\}/);
