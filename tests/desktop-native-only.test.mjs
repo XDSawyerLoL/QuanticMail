@@ -219,3 +219,28 @@ test('Hub vault: delete an encrypted document for real, confirmed by the native 
  assert.doesNotMatch(fn,/os\.Remove|RemoveAll|DeleteFile\(/);
  assert.doesNotMatch(del+page+fn,/inviolable|certifi|brevet/i);
 });
+
+test('Hub protection: every local check that cannot be read says "indisponible", only a fresh Sentinel signal reads as active (HUB-V1 criterion 4)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const fn=ps.slice(ps.indexOf('function Get-DesktopProtectionText('),ps.indexOf('function Refresh-DesktopProtection {'));
+ assert.ok(fn.length>0);
+ assert.match(fn,/'absent' \{'Sentinel non installé · vérification indisponible'\}/);
+ assert.match(fn,/default \{'Vérification indisponible'\}/);
+ // "actifs" appears only in the fresh branch; the detail claims signaled backups only when fresh.
+ assert.equal((fn.match(/actif/g)||[]).length,1);
+ assert.match(fn,/'fresh' \{'Verrous signalés actifs'\}/);
+ assert.match(fn,/if\(\$state -eq 'fresh'\)\{\n  \('\{0\} sauvegarde/);
+ // The page refreshes through this single mapping and starts as unavailable, never as a reassuring state.
+ const refresh=ps.slice(ps.indexOf('function Refresh-DesktopProtection {'),ps.indexOf('function Test-DesktopProtectionText {'));
+ assert.match(refresh,/Get-DesktopProtectionText \(\[string\]\$r\.State\) \(\[int\]\$r\.Count\)/);
+ assert.doesNotMatch(refresh,/switch/);
+ const page=ps.slice(ps.indexOf("  'Protection' {"),ps.indexOf("  'Paramètres' {"));
+ assert.match(page,/Desktop-Label \$panel 'Vérification indisponible'/);
+ assert.match(page,/'Diagnostic antivirus complet indisponible dans le Hub\.'/);
+ // Any read error in the Sentinel reader falls back to an unavailable state.
+ const reader=ps.slice(ps.indexOf('function Read-DesktopSentinelState {'),ps.indexOf('function Invoke-DesktopSentinelEngine('));
+ assert.match(reader,/catch\{return @\{State='unknown';Count=0\}\}/);
+ // The PowerShell self-test exercises the mapping.
+ assert.match(ps,/  Test-DesktopSentinelReadOnly\n  Test-DesktopProtectionText\n/);
+ assert.doesNotMatch(fn+page,/inviolable|certifié|breveté/i);
+});

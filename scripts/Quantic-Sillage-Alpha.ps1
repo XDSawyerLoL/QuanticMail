@@ -1185,21 +1185,43 @@ function Set-DesktopSentinelProtection([bool]$enable){
  }finally{Refresh-DesktopProtection}
 }
 
+# HUB-V1 criterion 4: only a fresh Sentinel signal is reported as active; every
+# check that cannot be read locally says "indisponible", never a reassuring state.
+function Get-DesktopProtectionText([string]$state,[int]$count){
+ $title=switch($state){
+  'fresh' {'Verrous signalés actifs'}
+  'none' {'Aucune sauvegarde configurée'}
+  'absent' {'Sentinel non installé · vérification indisponible'}
+  'unconfirmed' {'Protection non confirmée'}
+  default {'Vérification indisponible'}
+ }
+ $detail=if($state -eq 'fresh'){
+  ('{0} sauvegarde(s) signalée(s) par Sentinel. Signal récent, non authentifié.' -f $count)
+ }else{'Aucune garantie de protection ne peut être déduite de cet état.'}
+ return @{Title=$title;Detail=$detail}
+}
+
 function Refresh-DesktopProtection {
  if($script:desktopCurrent -ne 'Protection' -or -not $script:desktopProtectionTitle -or $script:desktopProtectionTitle.IsDisposed){return}
  $r=Read-DesktopSentinelState
- $script:desktopProtectionTitle.Text=switch($r.State){
-  'fresh' {'Verrous signalés actifs'}
-  'none' {'Aucune sauvegarde configurée'}
-  'absent' {'Agent absent ou état non disponible'}
-  'unconfirmed' {'Protection non confirmée'}
-  default {'État indéterminé'}
- }
- $script:desktopProtectionDetail.Text=if($r.State -eq 'fresh'){
-  ('{0} sauvegarde(s) signalée(s) par Sentinel. Signal récent, non authentifié.' -f $r.Count)
- }else{'Aucune garantie de protection ne peut être déduite de cet état.'}
+ $t=Get-DesktopProtectionText ([string]$r.State) ([int]$r.Count)
+ $script:desktopProtectionTitle.Text=$t.Title
+ $script:desktopProtectionDetail.Text=$t.Detail
  $script:desktopProtectionTime.Text='Dernière lecture locale : '+[DateTime]::Now.ToString('HH:mm:ss')
 }
+
+function Test-DesktopProtectionText {
+ foreach($state in @('absent','unknown','','corrupt')){
+  $t=Get-DesktopProtectionText $state 3
+  if($t.Title -notmatch 'indisponible'){throw "Unavailable check not reported as indisponible: $state"}
+  if($t.Detail -match 'signalée'){throw "Unavailable check reported as signaled: $state"}
+ }
+ foreach($state in @('none','unconfirmed','absent','unknown')){
+  if((Get-DesktopProtectionText $state 3).Title -match 'actif'){throw "Non-fresh state reported active: $state"}
+ }
+ if((Get-DesktopProtectionText 'fresh' 2).Detail -notmatch '^2 sauvegarde'){throw 'Fresh count lost'}
+}
+
 function Test-DesktopSentinelReadOnly {
  $name='Local\QuanticDesktop-CI-'+[Guid]::NewGuid().ToString('N')
  $status=$null;$pulse=$null
@@ -1730,11 +1752,11 @@ function Show-DesktopPage([string]$name){
    $shield=Desktop-Label $panel ([string][char]0xEA18) 18 24 66 66 17
    Set-DesktopIconTile $shield 34
    $null=Desktop-Label $panel 'État des sauvegardes' 100 11 692 23 10 $true
-   $script:desktopProtectionTitle=Desktop-Label $panel 'État indéterminé' 100 38 692 30 16 $true
+   $script:desktopProtectionTitle=Desktop-Label $panel 'Vérification indisponible' 100 38 692 30 16 $true
    $script:desktopProtectionDetail=Desktop-Label $panel '' 100 73 692 33 10
    $script:desktopProtectionTime=Desktop-Label $panel '' 100 108 500 23 9
    $null=Desktop-Button $panel 'Actualiser' 'refresh-protection' 622 103 170 27 $false
-   Desktop-SettingRow $body 'Sécurité de l''appareil' 'Diagnostic antivirus complet non disponible.' 0xE83D 182
+   Desktop-SettingRow $body 'Sécurité de l''appareil' 'Diagnostic antivirus complet indisponible dans le Hub.' 0xE83D 182
    Desktop-SettingRow $body 'Confidentialité' 'Coffre documentaire local chiffré.' 0xE72E 256 'Mon coffre' 'Coffre-fort'
    Desktop-SettingRow $body 'Conformité européenne' 'Aucune certification officielle à ce stade.' 0xEA18 330
    Desktop-SettingRow $body 'Protection des accès' 'Ouverture temporaire du coffre local par deux secrets.' 0xE72E 404 'Verrouiller' 'session-lock'
@@ -1965,6 +1987,7 @@ if ($SelfTest) {
   }
   $module.SelectedItem="QUANTIC MAIL"
   Test-DesktopSentinelReadOnly
+  Test-DesktopProtectionText
   Initialize-Desktop
   foreach($page in $script:desktopPages){Show-DesktopPage $page;if($script:desktopTitle.Text -ne $page -or $script:desktopBody.Controls.Count -lt 2){throw "Desktop page incomplete: $page"}}
   if((Convert-DesktopShadowPreference 0) -or -not (Convert-DesktopShadowPreference 1) -or -not (Convert-DesktopShadowPreference '0') -or -not (Convert-DesktopShadowPreference $null)){throw 'Invalid cosmetic preference decoding'}
