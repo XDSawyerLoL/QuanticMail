@@ -1034,6 +1034,8 @@ function Invoke-DesktopAction([string]$tag){
   'doc-list' {Start-DesktopDocument 'list';return}
   'doc-export' {Start-DesktopDocument 'export';return}
   'doc-delete' {Start-DesktopDocument 'delete';return}
+  'vault-backup' {Start-DesktopVaultBackup;return}
+  'vault-restore' {Start-DesktopVaultRestore;return}
   'pay-demo' {Start-DesktopPayDemo;return}
   'refresh-protection' {Refresh-DesktopProtection;return}
   'sentinel-enable' {Set-DesktopSentinelProtection $true;return}
@@ -1485,6 +1487,128 @@ function Start-DesktopReceipt([string]$mode){
  }
 }
 
+# HUB-V1 criterion 5: encrypted vault backup and restore from the Settings page.
+# The backup passphrase is typed only in the native vault window (twice for a
+# backup), never in PowerShell, an argument or the environment. The native
+# provider checks paths, ACLs and the archive before any window; a restore
+# always goes to a NEW folder and never touches the vault in service.
+function Get-DesktopHubVersion([string]$appRoot=$root){
+ $leaf=Split-Path -Leaf (Split-Path -Parent $appRoot)
+ if($leaf -cmatch '^Alpha-([A-Za-z0-9._-]{1,64})$'){return $Matches[1]}
+ return $null
+}
+function Get-DesktopAboutText([string]$version,[string]$binarySha){
+ $v=if($version){'Version '+$version}else{'Version non installée (lancement depuis les sources)'}
+ return ('Quantic Sillage Hub · {0} · coffre natif {1}' -f $v,$binarySha.Substring(0,12).ToLowerInvariant())
+}
+function Test-DesktopLocalPath([string]$path){
+ if($path -cnotmatch '^[A-Za-z]:\\[^"<>|?*\x00-\x1f]+$' -or $path.Length -gt 240){return $false}
+ foreach($part in $path.Substring(3).Split('\')){
+  if($part -eq '' -or $part -in @('.','..') -or $part.EndsWith('.') -or $part.EndsWith(' ')){return $false}
+ }
+ return $true
+}
+function Invoke-DesktopVaultBackup([string]$mode,[string]$source,[string]$target){
+ if($mode -cnotmatch '^(backup|restore)$'){throw 'Action refusée.'}
+ if(-not (Test-DesktopLocalPath $source) -or -not (Test-DesktopLocalPath $target)){throw 'Emplacement refusé.'}
+ if($mode -eq 'restore' -and -not $source.EndsWith('.qvbackup',[StringComparison]::OrdinalIgnoreCase)){throw 'Archive refusée.'}
+ $vault=Join-Path $root 'bin\Vault-PQ-lab.exe'
+ if((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ine $TrustedBinarySha256){throw 'Fournisseur natif non approuvé.'}
+ $psi=New-Object Diagnostics.ProcessStartInfo
+ $psi.FileName=$vault
+ $psi.Arguments=('{0} "{1}" "{2}"' -f $(if($mode -eq 'backup'){'--gui-vault-backup'}else{'--gui-vault-restore'}),$source,$target)
+ $psi.WorkingDirectory=(Join-Path $root 'bin')
+ $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
+ $psi.RedirectStandardOutput=$true
+ $psi.EnvironmentVariables.Clear()
+ $psi.EnvironmentVariables['SystemRoot']=$env:SystemRoot
+ $psi.EnvironmentVariables['WINDIR']=$env:SystemRoot
+ $psi.EnvironmentVariables['PATH']=(Join-Path $root 'bin')+';'+(Join-Path $env:SystemRoot 'System32')
+ $p=New-Object Diagnostics.Process;$p.StartInfo=$psi
+ try{
+  if(-not $p.Start()){throw 'Démarrage natif refusé.'}
+  $out=$p.StandardOutput.ReadToEndAsync()
+  if(-not $p.WaitForExit(600000)){$p.Kill();throw 'Opération interrompue.'}
+  if($p.ExitCode -ne 0){throw 'Opération refusée par le coffre.'}
+  $raw=$out.Result
+  if($raw.Length -lt 20 -or $raw.Length -gt 2048){throw 'Réponse native invalide.'}
+  $r=ConvertFrom-Json -InputObject $raw
+  if($mode -eq 'backup'){
+   if($r.status -cne 'vault-backup-written' -or [string]$r.path -cnotmatch ('^'+[Regex]::Escape($target)+'\\coffre-[0-9]{8}-[0-9]{6}\.qvbackup$') -or [int]$r.files -lt 1){throw 'Sauvegarde non confirmée.'}
+  }elseif($r.status -cne 'vault-restored-to-new-directory' -or [string]$r.dir -cne $target){throw 'Restauration non confirmée.'}
+  return $r
+ }finally{
+  if(-not $p.HasExited){$p.Kill()}
+  $p.Dispose()
+ }
+}
+function Choose-DesktopVaultIdentity {
+ $base=[Environment]::GetFolderPath('LocalApplicationData')
+ $items=@((Invoke-SyntheticHelper 'list' $base).identities)
+ if($items.Count -eq 0){throw 'Créez d''abord votre Quantic ID dans Identité.'}
+ if($items.Count -eq 1){return $items[0]}
+ $dlg=New-Object Windows.Forms.Form
+ $dlg.Text='Sauvegarder mon coffre';$dlg.StartPosition='CenterParent';$dlg.ClientSize=New-Object Drawing.Size(560,180)
+ $null=Desktop-Label $dlg 'Sélectionnez le Quantic ID local à sauvegarder.' 20 15 520 36 11
+ $list=New-Object Windows.Forms.ComboBox;$list.DropDownStyle='DropDownList';$list.SetBounds(20,57,520,35)
+ foreach($item in $items){$null=$list.Items.Add([string]$item.address)}
+ $list.SelectedIndex=0;$dlg.Controls.Add($list)
+ $ok=New-Object Windows.Forms.Button;$ok.Text='Continuer';$ok.SetBounds(260,115,135,40);$ok.DialogResult='OK';$dlg.Controls.Add($ok);$dlg.AcceptButton=$ok
+ $cancel=New-Object Windows.Forms.Button;$cancel.Text='Annuler';$cancel.SetBounds(405,115,135,40);$cancel.DialogResult='Cancel';$dlg.Controls.Add($cancel);$dlg.CancelButton=$cancel
+ try{if($dlg.ShowDialog($form) -ne 'OK'){return $null};return $items[$list.SelectedIndex]}finally{$dlg.Dispose()}
+}
+function Start-DesktopVaultBackup {
+ try{
+  $chosen=Choose-DesktopVaultIdentity
+  if(-not $chosen){return}
+  $picker=New-Object Windows.Forms.FolderBrowserDialog
+  $picker.Description='Où ranger la sauvegarde chiffrée ? De préférence un autre disque de ce PC. Un dossier « Sauvegardes Quantic Sillage » privé y sera utilisé.'
+  $picker.ShowNewFolderButton=$true
+  try{if($picker.ShowDialog($form) -ne 'OK'){return};$selected=$picker.SelectedPath}finally{$picker.Dispose()}
+  $target=Join-Path $selected 'Sauvegardes Quantic Sillage'
+  # No document session may write to the vault while it is copied.
+  Close-DesktopDocumentSession
+  $r=Invoke-DesktopVaultBackup 'backup' ([string]$chosen.directory) $target
+  [Windows.Forms.MessageBox]::Show(('Sauvegarde chiffrée créée ({0} fichiers) :{1}{2}{1}{1}Gardez la phrase de sauvegarde à part : sans elle, cette sauvegarde est irrécupérable.' -f [int]$r.files,[Environment]::NewLine,[string]$r.path),'Quantic Sillage','OK','Information')|Out-Null
+ }catch{
+  [Windows.Forms.MessageBox]::Show('Sauvegarde non créée. Votre coffre n''a pas été modifié. Le dossier choisi doit accepter des droits d''accès privés (disque NTFS de ce PC) et être hors du coffre.','Quantic Sillage','OK','Warning')|Out-Null
+ }
+}
+function Start-DesktopVaultRestore {
+ try{
+  $picker=New-Object Windows.Forms.OpenFileDialog
+  $picker.Title='Choisir une sauvegarde chiffrée du coffre';$picker.Filter='Sauvegarde Quantic (*.qvbackup)|*.qvbackup';$picker.Multiselect=$false
+  try{if($picker.ShowDialog($form) -ne 'OK'){return};$archive=$picker.FileName}finally{$picker.Dispose()}
+  $target=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('quantic-restaure-'+(Get-Date).ToString('yyyyMMdd-HHmmss'))
+  $r=Invoke-DesktopVaultBackup 'restore' $archive $target
+  [Windows.Forms.MessageBox]::Show(('Coffre restauré dans un dossier neuf :{0}{1}{0}{0}Votre coffre en service n''a pas été modifié. Ce coffre restauré n''apparaît pas encore dans la liste des identités du Hub.' -f [Environment]::NewLine,[string]$r.dir),'Quantic Sillage','OK','Information')|Out-Null
+ }catch{
+  [Windows.Forms.MessageBox]::Show('Restauration non effectuée. Rien n''a été écrit et votre coffre en service n''a pas été modifié.','Quantic Sillage','OK','Warning')|Out-Null
+ }
+}
+function Desktop-BackupRow($parent,[int]$y){
+ $p=Desktop-Section $parent 0 $y 812 68
+ $i=Desktop-Label $p ([string][char]0xE74E) 14 13 39 39 17
+ Set-DesktopIconTile $i 22
+ $null=Desktop-Label $p 'Sauvegarde du coffre' 66 9 360 25 12 $true
+ $d=Desktop-Label $p 'Copie chiffrée par une phrase distincte · restauration dans un dossier neuf.' 66 35 360 27 10
+ $d.ForeColor=$script:desktopColors.Muted
+ foreach($b in @(@('Sauvegarder','vault-backup',440),@('Restaurer','vault-restore',620))){
+  $btn=Desktop-Button $p ($b[0]+'  '+[char]0x203A) $b[1] $b[2] 17 174 34 $false;$btn.FlatAppearance.BorderSize=0;$btn.ForeColor=$script:desktopColors.Blue
+ }
+}
+function Test-DesktopVaultBackupText {
+ if((Get-DesktopHubVersion 'C:\Users\x\AppData\Local\QuanticSillage\Alpha-20261221.1\app') -cne '20261221.1'){throw 'Installed version not read'}
+ if($null -ne (Get-DesktopHubVersion 'C:\src\QuanticMail\scripts')){throw 'Source run shown as a version'}
+ $about=Get-DesktopAboutText $null ('A'*64)
+ if($about -cne 'Quantic Sillage Hub · Version non installée (lancement depuis les sources) · coffre natif aaaaaaaaaaaa'){throw 'About text wrong'}
+ foreach($bad in @('','relative\x','C:\a\..\b','C:\a"b','C:\a\b.','\\server\share\x','C:\a\ b ')){if(Test-DesktopLocalPath $bad){throw "Unsafe path accepted: $bad"}}
+ foreach($good in @('C:\Users\x\Documents\Sauvegardes Quantic Sillage','D:\Archives\coffre-20261221-180000.qvbackup')){if(-not (Test-DesktopLocalPath $good)){throw "Path refused: $good"}}
+ foreach($call in @(@('erase','C:\a','C:\b'),@('backup','C:\a','relative'),@('restore','C:\a\x.zip','C:\b'))){
+  $refused=$false;try{$null=Invoke-DesktopVaultBackup $call[0] $call[1] $call[2]}catch{$refused=$true}
+  if(-not $refused){throw ('Backup call accepted: '+($call -join ' '))}
+ }
+}
 function Desktop-Section($parent,[int]$x,[int]$y,[int]$w,[int]$h){
  $p=New-Object Windows.Forms.Panel
  $p.BackColor=$script:desktopColors.White
@@ -1771,8 +1895,9 @@ function Show-DesktopPage([string]$name){
    Desktop-SettingRow $body 'Apparence' $(if($script:desktopAppearanceSaved){'Ombres des cartes · préférence locale enregistrée.'}else{'Ombres des cartes · préférence de session uniquement.'}) 0xE713 133 $(if($script:desktopShadows){'Désactiver'}else{'Activer'}) 'appearance-shadows'
    Desktop-SettingRow $body 'Confidentialité' 'Verrouiller les documents et les reçus ouverts.' 0xE72E 211 'Verrouiller' 'session-lock'
    Desktop-SettingRow $body 'Appareils' 'État de la protection locale · pas de registre distant.' 0xE7F4 289 'Protection' 'Protection'
-   Desktop-SettingRow $body 'À propos' 'Quantic Sillage Desktop · Alpha privée non certifiée.' 0xE946 367
-   Desktop-SettingRow $body 'Outils avancés' 'Diagnostics de laboratoire · terminal possible.' 0xE90F 445 'Diagnostics' 'advanced'
+   Desktop-BackupRow $body 367
+   Desktop-SettingRow $body 'À propos' (Get-DesktopAboutText (Get-DesktopHubVersion) $TrustedBinarySha256) 0xE946 445
+   Desktop-SettingRow $body 'Outils avancés' 'Diagnostics de laboratoire · terminal possible.' 0xE90F 523 'Diagnostics' 'advanced'
   }
  }
  Save-DesktopPageBounds $script:desktopBody
@@ -1988,6 +2113,7 @@ if ($SelfTest) {
   $module.SelectedItem="QUANTIC MAIL"
   Test-DesktopSentinelReadOnly
   Test-DesktopProtectionText
+  Test-DesktopVaultBackupText
   Initialize-Desktop
   foreach($page in $script:desktopPages){Show-DesktopPage $page;if($script:desktopTitle.Text -ne $page -or $script:desktopBody.Controls.Count -lt 2){throw "Desktop page incomplete: $page"}}
   if((Convert-DesktopShadowPreference 0) -or -not (Convert-DesktopShadowPreference 1) -or -not (Convert-DesktopShadowPreference '0') -or -not (Convert-DesktopShadowPreference $null)){throw 'Invalid cosmetic preference decoding'}

@@ -244,3 +244,38 @@ test('Hub protection: every local check that cannot be read says "indisponible",
  assert.match(ps,/  Test-DesktopSentinelReadOnly\n  Test-DesktopProtectionText\n/);
  assert.doesNotMatch(fn+page,/inviolable|certifié|breveté/i);
 });
+
+test('Hub settings: encrypted vault backup and restore buttons call the native vault only, version and about are real (HUB-V1 criterion 5)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const page=ps.slice(ps.indexOf("  'Paramètres' {"),ps.indexOf('function Initialize-Desktop {'));
+ assert.match(page,/Desktop-BackupRow \$body 367/);
+ assert.match(page,/'À propos' \(Get-DesktopAboutText \(Get-DesktopHubVersion\) \$TrustedBinarySha256\)/);
+ assert.doesNotMatch(page,/Alpha privée non certifiée/);
+ const row=ps.slice(ps.indexOf('function Desktop-BackupRow('),ps.indexOf('function Test-DesktopVaultBackupText {'));
+ assert.match(row,/'Sauvegarder','vault-backup'/);
+ assert.match(row,/'Restaurer','vault-restore'/);
+ assert.match(ps,/'vault-backup' \{Start-DesktopVaultBackup;return\}/);
+ assert.match(ps,/'vault-restore' \{Start-DesktopVaultRestore;return\}/);
+ const inv=ps.slice(ps.indexOf('function Invoke-DesktopVaultBackup('),ps.indexOf('function Choose-DesktopVaultIdentity {'));
+ // Paths and archive checked, then the pinned native binary, before any process starts.
+ assert.ok(inv.indexOf('Test-DesktopLocalPath')<inv.indexOf('Get-FileHash'));
+ assert.ok(inv.indexOf('-ine $TrustedBinarySha256')<inv.indexOf('$p.Start()'));
+ assert.match(inv,/'--gui-vault-backup'/);
+ assert.match(inv,/'--gui-vault-restore'/);
+ assert.match(inv,/EnvironmentVariables\.Clear\(\)/);
+ assert.match(inv,/'vault-backup-written'/);
+ assert.match(inv,/'vault-restored-to-new-directory' -or \[string\]\$r\.dir -cne \$target/);
+ // The backup passphrase never passes through PowerShell.
+ const all=ps.slice(ps.indexOf('# HUB-V1 criterion 5'),ps.indexOf('function Desktop-Section('));
+ assert.doesNotMatch(all,/Read-Host|PasswordChar|UseSystemPasswordChar|SecureString|StandardInput/);
+ // Restore always targets a new folder named by the time, never the vault in service; no deletion.
+ const restore=ps.slice(ps.indexOf('function Start-DesktopVaultRestore {'),ps.indexOf('function Desktop-BackupRow('));
+ assert.match(restore,/'quantic-restaure-'\+\(Get-Date\)\.ToString\('yyyyMMdd-HHmmss'\)/);
+ assert.doesNotMatch(all,/Remove-Item|RemoveAll|\.Delete\(/);
+ // The open document session is closed before a backup copies the vault.
+ const backup=ps.slice(ps.indexOf('function Start-DesktopVaultBackup {'),ps.indexOf('function Start-DesktopVaultRestore {'));
+ assert.ok(backup.indexOf('Close-DesktopDocumentSession')<backup.indexOf("Invoke-DesktopVaultBackup 'backup'"));
+ // The PowerShell self-test exercises version, about text and refusals.
+ assert.match(ps,/  Test-DesktopProtectionText\n  Test-DesktopVaultBackupText\n/);
+ assert.doesNotMatch(all+page,/inviolable|certifié|breveté/i);
+});
