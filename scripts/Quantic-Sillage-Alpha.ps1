@@ -1491,7 +1491,9 @@ function Start-DesktopReceipt([string]$mode){
 # The backup passphrase is typed only in the native vault window (twice for a
 # backup), never in PowerShell, an argument or the environment. The native
 # provider checks paths, ACLs and the archive before any window; a restore
-# always goes to a NEW folder and never touches the vault in service.
+# always goes to a NEW folder and never touches the vault in service: the
+# restored identity folder is named after its address so the Hub lists it,
+# and an identity already present on this PC is never replaced.
 function Get-DesktopHubVersion([string]$appRoot=$root){
  $leaf=Split-Path -Leaf (Split-Path -Parent $appRoot)
  if($leaf -cmatch '^Alpha-([A-Za-z0-9._-]{1,64})$'){return $Matches[1]}
@@ -1509,14 +1511,14 @@ function Test-DesktopLocalPath([string]$path){
  return $true
 }
 function Invoke-DesktopVaultBackup([string]$mode,[string]$source,[string]$target){
- if($mode -cnotmatch '^(backup|restore)$'){throw 'Action refusée.'}
+ if($mode -cnotmatch '^(backup|restore-identity)$'){throw 'Action refusée.'}
  if(-not (Test-DesktopLocalPath $source) -or -not (Test-DesktopLocalPath $target)){throw 'Emplacement refusé.'}
- if($mode -eq 'restore' -and -not $source.EndsWith('.qvbackup',[StringComparison]::OrdinalIgnoreCase)){throw 'Archive refusée.'}
+ if($mode -eq 'restore-identity' -and -not $source.EndsWith('.qvbackup',[StringComparison]::OrdinalIgnoreCase)){throw 'Archive refusée.'}
  $vault=Join-Path $root 'bin\Vault-PQ-lab.exe'
  if((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ine $TrustedBinarySha256){throw 'Fournisseur natif non approuvé.'}
  $psi=New-Object Diagnostics.ProcessStartInfo
  $psi.FileName=$vault
- $psi.Arguments=('{0} "{1}" "{2}"' -f $(if($mode -eq 'backup'){'--gui-vault-backup'}else{'--gui-vault-restore'}),$source,$target)
+ $psi.Arguments=('{0} "{1}" "{2}"' -f $(if($mode -eq 'backup'){'--gui-vault-backup'}else{'--gui-vault-restore-identity'}),$source,$target)
  $psi.WorkingDirectory=(Join-Path $root 'bin')
  $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
  $psi.RedirectStandardOutput=$true
@@ -1535,7 +1537,7 @@ function Invoke-DesktopVaultBackup([string]$mode,[string]$source,[string]$target
   $r=ConvertFrom-Json -InputObject $raw
   if($mode -eq 'backup'){
    if($r.status -cne 'vault-backup-written' -or [string]$r.path -cnotmatch ('^'+[Regex]::Escape($target)+'\\coffre-[0-9]{8}-[0-9]{6}\.qvbackup$') -or [int]$r.files -lt 1){throw 'Sauvegarde non confirmée.'}
-  }elseif($r.status -cne 'vault-restored-to-new-directory' -or [string]$r.dir -cne $target){throw 'Restauration non confirmée.'}
+  }elseif($r.status -cnotmatch '^(vault-restored-as-identity|vault-identity-already-present)$' -or [string]$r.dir -cnotmatch ('^'+[Regex]::Escape($target)+'\\quantic-test-[0-9a-f]{16}$') -or [string]$r.address -cnotmatch '^[a-z0-9][a-z0-9._-]{2,31}~[0-9a-f]{32}@quantic$'){throw 'Restauration non confirmée.'}
   return $r
  }finally{
   if(-not $p.HasExited){$p.Kill()}
@@ -1579,9 +1581,16 @@ function Start-DesktopVaultRestore {
   $picker=New-Object Windows.Forms.OpenFileDialog
   $picker.Title='Choisir une sauvegarde chiffrée du coffre';$picker.Filter='Sauvegarde Quantic (*.qvbackup)|*.qvbackup';$picker.Multiselect=$false
   try{if($picker.ShowDialog($form) -ne 'OK'){return};$archive=$picker.FileName}finally{$picker.Dispose()}
-  $target=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('quantic-restaure-'+(Get-Date).ToString('yyyyMMdd-HHmmss'))
-  $r=Invoke-DesktopVaultBackup 'restore' $archive $target
-  [Windows.Forms.MessageBox]::Show(('Coffre restauré dans un dossier neuf :{0}{1}{0}{0}Votre coffre en service n''a pas été modifié. Ce coffre restauré n''apparaît pas encore dans la liste des identités du Hub.' -f [Environment]::NewLine,[string]$r.dir),'Quantic Sillage','OK','Information')|Out-Null
+  # The native vault restores into %LOCALAPPDATA%\quantic-test-<16 hex> (the
+  # registry's own naming) only if that folder does not exist yet.
+  $target=[Environment]::GetFolderPath('LocalApplicationData')
+  $r=Invoke-DesktopVaultBackup 'restore-identity' $archive $target
+  if($r.status -ceq 'vault-identity-already-present'){
+   [Windows.Forms.MessageBox]::Show(('Ce Quantic ID est déjà présent sur ce PC :{0}{1}{0}{0}Rien n''a été écrit : le coffre en service n''a été ni remplacé ni modifié.' -f [Environment]::NewLine,[string]$r.address),'Quantic Sillage','OK','Information')|Out-Null
+   return
+  }
+  $script:latestSyntheticDirectory=$null
+  [Windows.Forms.MessageBox]::Show(('Quantic ID restauré :{0}{1}{0}{0}Il est de nouveau disponible dans Identité et Coffre-fort. Dossier : {2}' -f [Environment]::NewLine,[string]$r.address,[string]$r.dir),'Quantic Sillage','OK','Information')|Out-Null
  }catch{
   [Windows.Forms.MessageBox]::Show('Restauration non effectuée. Rien n''a été écrit et votre coffre en service n''a pas été modifié.','Quantic Sillage','OK','Warning')|Out-Null
  }
@@ -1604,7 +1613,7 @@ function Test-DesktopVaultBackupText {
  if($about -cne 'Quantic Sillage Hub · Version non installée (lancement depuis les sources) · coffre natif aaaaaaaaaaaa'){throw 'About text wrong'}
  foreach($bad in @('','relative\x','C:\a\..\b','C:\a"b','C:\a\b.','\\server\share\x','C:\a\ b ')){if(Test-DesktopLocalPath $bad){throw "Unsafe path accepted: $bad"}}
  foreach($good in @('C:\Users\x\Documents\Sauvegardes Quantic Sillage','D:\Archives\coffre-20261221-180000.qvbackup')){if(-not (Test-DesktopLocalPath $good)){throw "Path refused: $good"}}
- foreach($call in @(@('erase','C:\a','C:\b'),@('backup','C:\a','relative'),@('restore','C:\a\x.zip','C:\b'))){
+ foreach($call in @(@('erase','C:\a','C:\b'),@('backup','C:\a','relative'),@('restore','C:\a\x.qvbackup','C:\b'),@('restore-identity','C:\a\x.zip','C:\b'),@('restore-identity','C:\a\x.qvbackup','relative'))){
   $refused=$false;try{$null=Invoke-DesktopVaultBackup $call[0] $call[1] $call[2]}catch{$refused=$true}
   if(-not $refused){throw ('Backup call accepted: '+($call -join ' '))}
  }

@@ -64,6 +64,7 @@ func windowsVaultCLI(args []string)(bool,error){
  if len(args)>1&&args[1]=="--gui-list-synthetic-identities-lab"{return true,winGUIListSyntheticVaults(args)}
  if len(args)>1&&(args[1]=="--gui-create-synthetic-identity-lab"||args[1]=="--gui-create-local-identity"||args[1]=="--gui-open-synthetic-identity-lab"){return true,winGUIFirstRun(args)}
  if len(args)>1&&(args[1]=="--gui-vault-backup"||args[1]=="--gui-vault-restore"){return true,winGUIVaultBackupCLI(args)}
+ if len(args)>1&&args[1]=="--gui-vault-restore-identity"{return true,winGUIVaultRestoreIdentityCLI(args)}
  if len(args)>1 && args[1]=="--gui-credential-preflight-lab" {return true,winGUIPreflight(args)}
  if handled,e:=winMigrationIO(args);handled{return true,e}
  if handled,e:=windowsPayCLI(args);handled{return true,e}

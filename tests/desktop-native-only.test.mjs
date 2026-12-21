@@ -261,16 +261,21 @@ test('Hub settings: encrypted vault backup and restore buttons call the native v
  assert.ok(inv.indexOf('Test-DesktopLocalPath')<inv.indexOf('Get-FileHash'));
  assert.ok(inv.indexOf('-ine $TrustedBinarySha256')<inv.indexOf('$p.Start()'));
  assert.match(inv,/'--gui-vault-backup'/);
- assert.match(inv,/'--gui-vault-restore'/);
+ assert.match(inv,/'--gui-vault-restore-identity'/);
+ assert.match(inv,/'\^\(backup\|restore-identity\)\$'/);
  assert.match(inv,/EnvironmentVariables\.Clear\(\)/);
  assert.match(inv,/'vault-backup-written'/);
- assert.match(inv,/'vault-restored-to-new-directory' -or \[string\]\$r\.dir -cne \$target/);
+ assert.match(inv,/'\^\(vault-restored-as-identity\|vault-identity-already-present\)\$'/);
+ assert.match(inv,/\[Regex\]::Escape\(\$target\)\+'\\\\quantic-test-\[0-9a-f\]\{16\}\$'/);
  // The backup passphrase never passes through PowerShell.
  const all=ps.slice(ps.indexOf('# HUB-V1 criterion 5'),ps.indexOf('function Desktop-Section('));
  assert.doesNotMatch(all,/Read-Host|PasswordChar|UseSystemPasswordChar|SecureString|StandardInput/);
- // Restore always targets a new folder named by the time, never the vault in service; no deletion.
+ // Restore goes to the registry folder of the identity (named by the native vault),
+ // so the Hub lists it again; an identity already present is reported, never replaced; no deletion.
  const restore=ps.slice(ps.indexOf('function Start-DesktopVaultRestore {'),ps.indexOf('function Desktop-BackupRow('));
- assert.match(restore,/'quantic-restaure-'\+\(Get-Date\)\.ToString\('yyyyMMdd-HHmmss'\)/);
+ assert.match(restore,/\$target=\[Environment\]::GetFolderPath\('LocalApplicationData'\)\n  \$r=Invoke-DesktopVaultBackup 'restore-identity' \$archive \$target/);
+ assert.ok(restore.indexOf("'vault-identity-already-present'")<restore.indexOf('$script:latestSyntheticDirectory=$null'));
+ assert.doesNotMatch(restore,/n''apparaît pas encore/);
  assert.doesNotMatch(all,/Remove-Item|RemoveAll|\.Delete\(/);
  // The open document session is closed before a backup copies the vault.
  const backup=ps.slice(ps.indexOf('function Start-DesktopVaultBackup {'),ps.indexOf('function Start-DesktopVaultRestore {'));
