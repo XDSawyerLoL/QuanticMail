@@ -286,7 +286,8 @@ test('Hub settings: encrypted vault backup and restore buttons call the native v
 });
 
 test('Hub Messagerie and Paiements are marked « Bientôt » with no fictitious content and no button (HUB-V1 criterion 6)',()=>{
- const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8');
+ // Windows checkouts may use CRLF: anchors below rely on \n.
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
  const pages=ps.slice(ps.indexOf("  'Messagerie' {"),ps.indexOf("  'Coffre-fort' {\n   $lead=Desktop-Label $body 'Vos documents chiffrés"));
  assert.ok(pages.length>0);
  assert.match(pages,/Desktop-ComingSoon \$body 'Messagerie sécurisée' 0xE715 /);
