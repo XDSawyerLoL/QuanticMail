@@ -284,3 +284,24 @@ test('Hub settings: encrypted vault backup and restore buttons call the native v
  assert.match(ps,/  Test-DesktopProtectionText\n  Test-DesktopVaultBackupText\n/);
  assert.doesNotMatch(all+page,/inviolable|certifié|breveté/i);
 });
+
+test('Hub Messagerie and Paiements are marked « Bientôt » with no fictitious content and no button (HUB-V1 criterion 6)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8');
+ const pages=ps.slice(ps.indexOf("  'Messagerie' {"),ps.indexOf("  'Coffre-fort' {\n   $lead=Desktop-Label $body 'Vos documents chiffrés"));
+ assert.ok(pages.length>0);
+ assert.match(pages,/Desktop-ComingSoon \$body 'Messagerie sécurisée' 0xE715 /);
+ assert.match(pages,/Desktop-ComingSoon \$body 'Paiements' 0xE8C7 /);
+ // No button, input or list on these pages, and nothing that looks like real or demo data.
+ assert.doesNotMatch(pages,/Desktop-Button|Desktop-Section|TextBox|ComboBox|ListView|desktopMail|desktopPay/);
+ assert.doesNotMatch(pages,/fictif|fictive|démonstration|Simuler|unités|Solde du|Boîte de réception/);
+ const soon=ps.slice(ps.indexOf('function Desktop-ComingSoon('),ps.indexOf('function Get-DesktopControlsDeep('));
+ assert.match(soon,/'Bientôt'/);
+ assert.doesNotMatch(soon,/Desktop-Button|Add_Click|TextBox|ComboBox/);
+ // Home cards announce « Bientôt » and only navigate to the page that says so.
+ assert.match(ps,/Desktop-HomeCard \$body 'Messagerie' 'Bientôt · pas encore disponible\.' 'En savoir plus' 'Messagerie' /);
+ assert.match(ps,/Desktop-HomeCard \$body 'Paiements' 'Bientôt · pas encore disponible\.' 'En savoir plus' 'Paiements' /);
+ assert.doesNotMatch(ps,/'Simulation sans argent réel\.'/);
+ // The Windows self-test walks the rendered controls of both pages.
+ assert.match(ps,/  Test-DesktopComingSoonPages\n  Close-DesktopDocumentSession\n/);
+ assert.doesNotMatch(soon,/inviolable|certifié|breveté/i);
+});

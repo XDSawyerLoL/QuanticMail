@@ -1644,6 +1644,44 @@ function Desktop-IdentityAction($parent,[string]$title,[string]$detail,[int]$gly
  $d=Desktop-Label $p $detail 57 32 224 20 9
  $d.ForeColor=$script:desktopColors.Muted
 }
+# HUB-V1 criterion 6: Messagerie and Paiements stay visible but marked « Bientôt »,
+# with no fictitious content and no button (nothing that looks usable but does nothing).
+function Desktop-ComingSoon($parent,[string]$title,[int]$glyph,[string]$headline,[string]$detail){
+ $null=Desktop-Label $parent $title 0 0 812 36 19 $true
+ $lead=Desktop-Label $parent 'Visible dans le Hub, pas encore disponible.' 0 40 812 26 10
+ $lead.ForeColor=$script:desktopColors.Muted
+ $card=Desktop-Section $parent 0 81 812 196
+ $card.Name='ComingSoonCard'
+ $icon=Desktop-Label $card ([string][char]$glyph) 22 22 46 46 18
+ Set-DesktopIconTile $icon 24
+ $badge=Desktop-Label $card 'Bientôt' 86 24 96 26 10 $true
+ $badge.Name='ComingSoonBadge';$badge.TextAlign='MiddleCenter'
+ $badge.BackColor=[Drawing.Color]::FromArgb(230,240,253);$badge.ForeColor=$script:desktopColors.Blue
+ $null=Desktop-Label $card $headline 86 60 700 30 13 $true
+ $d=Desktop-Label $card $detail 86 96 700 56 10
+ $d.ForeColor=$script:desktopColors.Muted
+ $n=Desktop-Label $card 'Disponibles dès maintenant : Identité, Coffre-fort, Protection et Paramètres.' 86 156 700 26 10
+ $n.ForeColor=$script:desktopColors.Muted
+}
+function Get-DesktopControlsDeep($parent){
+ foreach($c in $parent.Controls){$c;if($c.Controls.Count -gt 0){Get-DesktopControlsDeep $c}}
+}
+function Test-DesktopComingSoonPages {
+ foreach($page in @('Messagerie','Paiements')){
+  Show-DesktopPage $page
+  $all=@(Get-DesktopControlsDeep $script:desktopBody)
+  if(@($all|Where-Object {$_ -is [Windows.Forms.ButtonBase] -or $_ -is [Windows.Forms.TextBoxBase] -or $_ -is [Windows.Forms.ComboBox] -or $_ -is [Windows.Forms.ListView]}).Count -ne 0){throw ('Interactive control on coming-soon page: '+$page)}
+  if(@($all|Where-Object {$_.Name -ceq 'ComingSoonBadge' -and $_.Text -ceq 'Bientôt'}).Count -ne 1){throw ('Missing Bientôt badge: '+$page)}
+  $text=($all|ForEach-Object {[string]$_.Text}) -join ' '
+  if($text -match 'fictif|fictive|démonstration|simulation|Simuler|unités|témoins disponibles|Boîte de réception|Solde du portefeuille|inviolable|certifié|breveté'){throw ('Fictitious content on coming-soon page: '+$page)}
+ }
+ Show-DesktopPage 'Accueil'
+ foreach($card in @($script:desktopBody.Controls|Where-Object {$_.Name -ceq 'HomeServiceCard'})){
+  $t=($card.Controls|ForEach-Object {[string]$_.Text}) -join ' '
+  if($t -match 'Messagerie|Paiements' -and $t -notmatch 'Bientôt'){throw 'Home card not marked Bientôt'}
+  if($t -match 'Simulation|fictif'){throw 'Fictitious content on home card'}
+ }
+}
 function Show-DesktopPage([string]$name){
  if($name -notin $script:desktopPages){throw 'Page inconnue'}
  $script:desktopCurrent=$name
@@ -1681,8 +1719,8 @@ function Show-DesktopPage([string]$name){
    $detail=Desktop-Label $hero 'dans un espace numérique sous votre contrôle.' 31 94 440 42 10.5
    $detail.BackColor=[Drawing.Color]::Transparent;$detail.ForeColor=[Drawing.Color]::FromArgb(212,226,241)
    Desktop-HomeCard $body 'Identité' 'Votre identité numérique locale.' 'Mon identité' 'Identité' 0xE77B 0 245
-   Desktop-HomeCard $body 'Messagerie' 'Vos échanges et vos contacts.' 'Mes messages' 'Messagerie' 0xE715 276 245
-   Desktop-HomeCard $body 'Paiements' 'Simulation sans argent réel.' 'Mes paiements' 'Paiements' 0xE8C7 552 245
+   Desktop-HomeCard $body 'Messagerie' 'Bientôt · pas encore disponible.' 'En savoir plus' 'Messagerie' 0xE715 276 245
+   Desktop-HomeCard $body 'Paiements' 'Bientôt · pas encore disponible.' 'En savoir plus' 'Paiements' 0xE8C7 552 245
    Desktop-HomeCard $body 'Coffre-fort' 'Vos documents chiffrés, sur cet ordinateur.' 'Mon coffre' 'Coffre-fort' 0xE72E 0 399
    Desktop-HomeCard $body 'Protection' 'Surveillance des sauvegardes.' 'Ma protection' 'Protection' 0xEA18 276 399
    Desktop-HomeCard $body 'État de l''espace' 'Consulter les signaux locaux.' 'Voir la protection' 'Protection' 0xE9D9 552 399
@@ -1736,98 +1774,10 @@ function Show-DesktopPage([string]$name){
    foreach($x in @(267,531)){$sep=New-Object Windows.Forms.Panel;$sep.BackColor=$script:desktopColors.Border;$sep.SetBounds($x,17,1,76);$summary.Controls.Add($sep)}
   }
   'Messagerie' {
-   $null=Desktop-Label $body 'Messagerie sécurisée' 0 0 565 35 19 $true
-   $lead=Desktop-Label $body 'Communiquez avec vos contacts, depuis votre espace local.' 0 40 812 26 10
-   $lead.ForeColor=$script:desktopColors.Muted
-   $null=Desktop-Button $body '+ Nouveau message' 'compose' 584 0 228 35 $true
-   $nav=Desktop-Section $body 0 81 210 422
-   $null=Desktop-Label $nav 'Messagerie' 15 13 180 24 11 $true
-   $inbox=Desktop-Button $nav 'Boîte de réception' 'mail-list' 8 43 194 34 $false
-   $inbox.BackColor=[Drawing.Color]::FromArgb(230,240,253);$inbox.ForeColor=$script:desktopColors.Blue;$inbox.FlatAppearance.BorderSize=0
-   foreach($folder in @(@('Envoyés',84),@('Brouillons',121),@('Archives',158),@('Indésirables',195))){
-    $inactive=Desktop-Label $nav $folder[0] 20 $folder[1] 170 30 10
-    $inactive.ForeColor=$script:desktopColors.Muted;$inactive.Text=$folder[0]+' (inactif)';$inactive.AccessibleDescription='Dossier non raccordé dans cette édition';$inactive.Font=New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
-   }
-   $rule=New-Object Windows.Forms.Panel;$rule.BackColor=$script:desktopColors.Border;$rule.SetBounds(14,231,182,1);$nav.Controls.Add($rule)
-   $null=Desktop-Label $nav 'Contacts et accès' 15 244 180 24 11 $true
-   $null=Desktop-Button $nav 'Contacts' 'contacts' 9 276 192 32 $false
-   $null=Desktop-Button $nav 'Configurer' 'activation' 9 315 192 32 $false
-   $null=Desktop-Button $nav 'Préparer mes accès' 'credential' 9 354 192 32 $false
-   $mail=Desktop-Section $body 224 81 588 422
-   $null=Desktop-Label $mail 'Boîte de réception' 16 12 550 28 14 $true
-   $null=Desktop-Button $mail 'Actualiser mes reçus' 'mail-list' 16 49 271 32 $true
-   $null=Desktop-Button $mail 'Lire le message' 'mail-open' 301 49 271 32 $false
-   $script:desktopMailList=New-Object Windows.Forms.ListView
-   $script:desktopMailList.View='Details';$script:desktopMailList.FullRowSelect=$true;$script:desktopMailList.MultiSelect=$false
-   $script:desktopMailList.HeaderStyle='Nonclickable';$script:desktopMailList.BorderStyle='None';$script:desktopMailList.HideSelection=$false
-   $script:desktopMailList.Font=New-Object Drawing.Font('Segoe UI',13,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
-   $script:desktopMailList.ForeColor=$script:desktopColors.Ink
-   $script:desktopMailList.SetBounds(16,124,556,122);$mail.Controls.Add($script:desktopMailList)
-   $null=$script:desktopMailList.Columns.Add('Objet',400);$null=$script:desktopMailList.Columns.Add('État local',140)
-   $script:desktopMailList.Add_DoubleClick({Start-DesktopReceipt 'open'})
-   $script:desktopMailEmpty=Desktop-Label $mail 'Actualisez vos reçus locaux pour les consulter.' 16 90 556 28 10
-   $script:desktopMailEmpty.TextAlign='MiddleLeft';$script:desktopMailEmpty.BackColor=[Drawing.Color]::FromArgb(238,245,253)
-   $script:desktopMailEmpty.ForeColor=$script:desktopColors.Muted
-   $script:desktopMailEmpty.Padding=New-Object Windows.Forms.Padding(9,0,9,0)
-   Set-DesktopButtonRegion $script:desktopMailEmpty
-   $script:desktopMailEmpty.Add_SizeChanged({param($sender,$e) Set-DesktopButtonRegion $sender})
-   $script:desktopMailEmpty.BringToFront()
-   $script:desktopMailIDs=@()
-   $divider=New-Object Windows.Forms.Panel;$divider.BackColor=$script:desktopColors.Border;$divider.SetBounds(16,253,556,1);$mail.Controls.Add($divider)
-   $null=Desktop-Label $mail 'Aperçu du message' 16 260 556 22 10 $true
-   $script:desktopMailBody=New-Object Windows.Forms.TextBox
-   $script:desktopMailBody.Multiline=$true;$script:desktopMailBody.ReadOnly=$true;$script:desktopMailBody.BorderStyle='None'
-   $script:desktopMailBody.ScrollBars='Vertical';$script:desktopMailBody.BackColor=$script:desktopColors.White
-   $script:desktopMailBody.Font=New-Object Drawing.Font('Segoe UI',13,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
-   $preview=New-Object Windows.Forms.Panel
-   $preview.BackColor=[Drawing.Color]::FromArgb(243,247,252)
-   Set-DesktopRoundedCard $preview
-   $preview.SetBounds(16,285,556,89);$mail.Controls.Add($preview)
-   $script:desktopMailBody.BackColor=$preview.BackColor
-   $script:desktopMailBody.SetBounds(10,9,536,71);$preview.Controls.Add($script:desktopMailBody)
-   $script:desktopMailStatus=Desktop-Label $mail 'Reçus locaux uniquement · aucune preuve de livraison distante.' 16 383 556 30 9
-   $script:desktopMailStatus.ForeColor=$script:desktopColors.Muted
+   Desktop-ComingSoon $body 'Messagerie sécurisée' 0xE715 'La messagerie n''est pas encore disponible dans cette version.' ('Elle dépend de relais réseau qui doivent d''abord être audités. Aucun message n''est envoyé ni reçu depuis cette page, et aucun contenu n''y est affiché.')
   }
   'Paiements' {
-   $lead=Desktop-Label $body 'Payer et recevoir · simulation de laboratoire sans argent réel.' 0 0 812 30 10
-   $lead.ForeColor=$script:desktopColors.Muted
-   $wallet=Desktop-Section $body 0 44 396 236
-   $wallet.BackColor=[Drawing.Color]::FromArgb(241,247,254)
-   $wallet.Add_Paint({param($sender,$e)
-    if($sender.Width -lt 20 -or $sender.Height -lt 20){return}
-    $r=New-Object Drawing.Rectangle(0,0,$sender.Width,$sender.Height)
-    $g=New-Object Drawing.Drawing2D.LinearGradientBrush($r,[Drawing.Color]::FromArgb(249,252,255),[Drawing.Color]::FromArgb(219,234,251),45)
-    $pen=New-Object Drawing.Pen([Drawing.Color]::FromArgb(185,209,238))
-    try{$e.Graphics.FillRectangle($g,$r);$e.Graphics.DrawLine($pen,18,139,($sender.Width-18),139)}finally{$pen.Dispose();$g.Dispose()}
-   })
-   $null=Desktop-Label $wallet 'Solde du portefeuille' 18 16 358 27 12 $true
-   $null=Desktop-Label $wallet 'Non disponible' 18 50 358 43 23 $true
-   $d=Desktop-Label $wallet 'Aucun compte financier actif' 18 100 358 28 10
-   $d.ForeColor=$script:desktopColors.Muted
-   $null=Desktop-Label $wallet 'SIMULATION LOCALE' 18 151 358 25 10 $true
-   $null=Desktop-Label $wallet '100 unités fictives au début de chaque essai.' 18 181 358 39 10
-   foreach($control in $wallet.Controls){if($control -is [Windows.Forms.Label]){$control.BackColor=[Drawing.Color]::Transparent}}
-   $panel=Desktop-Section $body 412 44 400 236
-   $null=Desktop-Label $panel 'Effectuer un paiement fictif' 18 12 364 28 14 $true
-   $null=Desktop-Label $panel 'Destinataire' 18 44 364 20 9
-   $script:desktopPayee=New-Object Windows.Forms.ComboBox
-   $script:desktopPayee.FlatStyle='Flat';$script:desktopPayee.Font=$form.Font;$script:desktopPayee.DropDownStyle='DropDownList';$script:desktopPayee.SetBounds(18,66,364,28)
-   $null=$script:desktopPayee.Items.Add('Particulier de démonstration');$null=$script:desktopPayee.Items.Add('Commerce de démonstration')
-   $script:desktopPayee.SelectedIndex=0;$panel.Controls.Add($script:desktopPayee)
-   $null=Desktop-Label $panel 'Montant fictif' 18 103 174 22 9
-   $script:desktopPayAmount=New-Object Windows.Forms.TextBox
-   $script:desktopPayAmount.BorderStyle='FixedSingle';$script:desktopPayAmount.Font=$form.Font;$script:desktopPayAmount.SetBounds(18,127,174,28);$script:desktopPayAmount.MaxLength=6;$panel.Controls.Add($script:desktopPayAmount)
-   $null=Desktop-Label $panel 'Témoins disponibles' 206 103 176 22 9
-   $script:desktopPayWitnesses=New-Object Windows.Forms.ComboBox
-   $script:desktopPayWitnesses.FlatStyle='Flat';$script:desktopPayWitnesses.Font=$form.Font;$script:desktopPayWitnesses.DropDownStyle='DropDownList';$script:desktopPayWitnesses.SetBounds(206,127,176,28)
-   foreach($n in @('2 sur 4','3 sur 4','4 sur 4')){$null=$script:desktopPayWitnesses.Items.Add($n)}
-   $script:desktopPayWitnesses.SelectedIndex=2;$panel.Controls.Add($script:desktopPayWitnesses)
-   $script:desktopPayButton=Desktop-Button $panel 'Simuler le paiement' 'pay-demo' 18 178 364 38 $true
-   $null=Desktop-Label $body 'Historique des simulations' 0 299 812 32 15 $true
-   $history=Desktop-Section $body 0 339 812 144
-   $null=Desktop-Label $history 'Résultat du dernier essai' 18 13 776 25 11 $true
-   $script:desktopPayResult=Desktop-Label $history 'Aucune simulation effectuée dans cette page. Aucun historique bancaire réel.' 18 47 776 81 11
-   $script:desktopPayResult.ForeColor=$script:desktopColors.Muted
+   Desktop-ComingSoon $body 'Paiements' 0xE8C7 'Les paiements ne sont pas encore disponibles dans cette version.' ('Ils dépendent de témoins réseau qui doivent d''abord être audités. Aucun paiement, réel ou simulé, n''est proposé depuis cette page, et aucun solde n''y est affiché.')
   }
   'Coffre-fort' {
    $lead=Desktop-Label $body 'Vos documents chiffrés, gardés sur cet ordinateur.' 0 0 812 30 10
@@ -2135,13 +2085,8 @@ if ($SelfTest) {
   Invoke-DesktopAction 'appearance-shadows'
   if(-not $script:desktopShadows){throw 'Appearance toggle failed to restore shadows'}
   Show-DesktopPage "Accueil"
-  Show-DesktopPage 'Messagerie'
-  $null=$script:desktopMailList.Items.Add('synthetic test subject')
-  $script:desktopMailBody.Text='synthetic test body'
-  $script:desktopMailIDs=@('synthetic')
+  Test-DesktopComingSoonPages
   Close-DesktopDocumentSession
-  if($script:desktopMailList.Items.Count -ne 0 -or $script:desktopMailBody.Text -ne '' -or $script:desktopMailIDs.Count -ne 0){throw 'Private receipt content remains after lock'}
-  if($script:desktopMailEmpty.Text -cne 'Historique verrouillé'){throw 'Receipt empty state not reset'}
   Show-DesktopPage 'Coffre-fort'
   $null=$script:desktopDocuments.Items.Add('synthetic test document')
   $script:desktopDocumentIDs=@('synthetic')
