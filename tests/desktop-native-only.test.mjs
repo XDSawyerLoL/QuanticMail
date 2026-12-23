@@ -303,6 +303,25 @@ test('Hub Messagerie and Paiements are marked « Bientôt » with no fictitious 
  assert.match(ps,/Desktop-HomeCard \$body 'Paiements' 'Bientôt · pas encore disponible\.' 'En savoir plus' 'Paiements' /);
  assert.doesNotMatch(ps,/'Simulation sans argent réel\.'/);
  // The Windows self-test walks the rendered controls of both pages.
- assert.match(ps,/  Test-DesktopComingSoonPages\n  Close-DesktopDocumentSession\n/);
+ assert.match(ps,/  Test-DesktopComingSoonPages\n  Test-DesktopProductTexts\n  Close-DesktopDocumentSession\n/);
  assert.doesNotMatch(soon,/inviolable|certifié|breveté/i);
+});
+
+test('Hub pages for functions 1 to 5 and the window frame carry no « laboratoire / test » wording and no forbidden word (HUB-V1 criterion 8)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const pages=ps.slice(ps.indexOf("  'Accueil' {"),ps.indexOf(" $script:desktopPages=@("));
+ const soon=pages.slice(pages.indexOf("  'Messagerie' {"),pages.indexOf("  'Coffre-fort' {"));
+ const real=pages.replace(soon,'');
+ const literals=[...real.matchAll(/'([^'\n]*)'/g)].map(m=>m[1]).join(' | ');
+ assert.doesNotMatch(literals,/laboratoire|\bde\s+test\b/i);
+ assert.doesNotMatch(literals,/inviolable|certifié|breveté/i);
+ const frame=ps.slice(ps.indexOf(" $script:desktopPages=@("),ps.indexOf(" $scroll=New-Object Windows.Forms.Panel"));
+ assert.match(frame,/\$state=Desktop-Label \$header 'Espace local sur ce PC' /);
+ assert.match(frame,/\$notice\.Text='Tout reste sur ce PC\. Aucun compte en ligne, aucune migration\.'/);
+ assert.doesNotMatch(frame,/Édition de test|Identités de test/);
+ // The Windows self-test renders each page and the frame and refuses that wording.
+ const fn=ps.slice(ps.indexOf('function Test-DesktopProductTexts {'),ps.indexOf('function Show-DesktopPage('));
+ for(const page of ['Accueil','Identité','Coffre-fort','Protection','Paramètres']) assert.ok(fn.includes("'"+page+"'"),page);
+ assert.match(fn,/Get-DesktopControlsDeep \$script:desktopBody/);
+ assert.match(fn,/desktopState,\$script:desktopFooter,\$script:desktopAlpha/);
 });

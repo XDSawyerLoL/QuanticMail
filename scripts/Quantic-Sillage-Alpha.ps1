@@ -1682,6 +1682,18 @@ function Test-DesktopComingSoonPages {
   if($t -match 'Simulation|fictif'){throw 'Fictitious content on home card'}
  }
 }
+function Test-DesktopProductTexts {
+ # Critère 8 : aucune mention « laboratoire / test » ni mot interdit sur les pages
+ # des fonctions 1 à 5 et dans le cadre de la fenêtre (en-tête, pied, barre latérale).
+ $banned='laboratoire|\bde\s+test\b|inviolable|certifié|breveté'
+ $shell=(@($script:desktopState,$script:desktopFooter,$script:desktopAlpha)|ForEach-Object {[string]$_.Text}) -join ' '
+ if($shell -match $banned){throw ('Lab wording in window frame: '+$Matches[0])}
+ foreach($page in @('Accueil','Identité','Coffre-fort','Protection','Paramètres')){
+  Show-DesktopPage $page
+  $text=(@(Get-DesktopControlsDeep $script:desktopBody)|ForEach-Object {[string]$_.Text}) -join ' '
+  if($text -match $banned){throw ('Lab wording on page '+$page+': '+$Matches[0])}
+ }
+}
 function Show-DesktopPage([string]$name){
  if($name -notin $script:desktopPages){throw 'Page inconnue'}
  $script:desktopCurrent=$name
@@ -1700,7 +1712,7 @@ function Show-DesktopPage([string]$name){
   'Accueil' {
    $hero=New-Object Windows.Forms.Panel
    $hello=Desktop-Label $body 'Bienvenue dans Quantic Sillage' 0 0 812 36 18 $true
-   $subtitle=Desktop-Label $body 'Votre espace numérique unifié · Édition de laboratoire.' 0 39 812 24 10
+   $subtitle=Desktop-Label $body 'Votre espace numérique unifié, en local sur ce PC.' 0 39 812 24 10
    $subtitle.ForeColor=$script:desktopColors.Muted
    $hero.BackColor=[Drawing.Color]::FromArgb(14,43,76);Set-DesktopRoundedCard $hero;$hero.SetBounds(0,75,812,154);$body.Controls.Add($hero)
    $hero.Add_Paint({param($sender,$e)
@@ -1768,7 +1780,7 @@ function Show-DesktopPage([string]$name){
    $null=Desktop-Label $summary 'Statut' 20 15 236 22 10 $true
    $script:desktopIdentitySummary=Desktop-Label $summary $(if($script:desktopActiveAddress){'Coffre ouvert'}else{'Non vérifié'}) 20 45 236 38 12 $true
    $null=Desktop-Label $summary 'Niveau de confiance' 284 15 238 22 10 $true
-   $null=Desktop-Label $summary 'Non certifié' 284 45 238 38 12
+   $null=Desktop-Label $summary 'Local uniquement' 284 45 238 38 12
    $null=Desktop-Label $summary 'Validité officielle' 548 15 245 22 10 $true
    $null=Desktop-Label $summary 'Non attribuée' 548 45 245 38 12
    foreach($x in @(267,531)){$sep=New-Object Windows.Forms.Panel;$sep.BackColor=$script:desktopColors.Border;$sep.SetBounds($x,17,1,76);$summary.Controls.Add($sep)}
@@ -1856,7 +1868,7 @@ function Show-DesktopPage([string]$name){
    Desktop-SettingRow $body 'Appareils' 'État de la protection locale · pas de registre distant.' 0xE7F4 289 'Protection' 'Protection'
    Desktop-BackupRow $body 367
    Desktop-SettingRow $body 'À propos' (Get-DesktopAboutText (Get-DesktopHubVersion) $TrustedBinarySha256) 0xE946 445
-   Desktop-SettingRow $body 'Outils avancés' 'Diagnostics de laboratoire · terminal possible.' 0xE90F 523 'Diagnostics' 'advanced'
+   Desktop-SettingRow $body 'Outils avancés' 'Diagnostics techniques · terminal possible.' 0xE90F 523 'Diagnostics' 'advanced'
   }
  }
  Save-DesktopPageBounds $script:desktopBody
@@ -1937,7 +1949,7 @@ function Initialize-Desktop {
  $script:desktopHeader=$header
  $header.Add_Paint({param($sender,$e) $pen=New-Object Drawing.Pen($script:desktopColors.Border);try{$e.Graphics.DrawLine($pen,0,($sender.Height-1),$sender.Width,($sender.Height-1))}finally{$pen.Dispose()}})
  $script:desktopTitle=Desktop-Label $header 'Accueil' 28 9 400 30 15 $true
- $state=Desktop-Label $header 'Espace local · Édition de test' 29 39 400 21 9
+ $state=Desktop-Label $header 'Espace local sur ce PC' 29 39 400 21 9
  $state.ForeColor=$script:desktopColors.Muted
  $script:desktopSessionLabel=Desktop-Label $header 'Espace privé fermé' 460 3 280 21 9
  $script:desktopSessionLabel.TextAlign='MiddleRight'
@@ -1953,7 +1965,7 @@ function Initialize-Desktop {
  # transport is connected to a remote correspondent.
  $workspace.Controls.Add($notice);$notice.Dock='None';$notice.Margin=New-Object Windows.Forms.Padding(0);$notice.Height=40
  $script:desktopFooter=$notice
- $notice.Text='Identités de test uniquement. Aucun compte réel ni migration.'
+ $notice.Text='Tout reste sur ce PC. Aucun compte en ligne, aucune migration.'
  $notice.ForeColor=$script:desktopColors.Muted;$notice.BackColor=$script:desktopColors.White
  $notice.Padding=New-Object Windows.Forms.Padding(28,9,12,0)
  $scroll=New-Object Windows.Forms.Panel
@@ -2086,6 +2098,7 @@ if ($SelfTest) {
   if(-not $script:desktopShadows){throw 'Appearance toggle failed to restore shadows'}
   Show-DesktopPage "Accueil"
   Test-DesktopComingSoonPages
+  Test-DesktopProductTexts
   Close-DesktopDocumentSession
   Show-DesktopPage 'Coffre-fort'
   $null=$script:desktopDocuments.Items.Add('synthetic test document')
