@@ -301,7 +301,7 @@ function Choose-SyntheticDirectory {
  $base=[Environment]::GetFolderPath('LocalApplicationData')
  $data=Invoke-SyntheticHelper 'list' $base
  $items=@($data.identities)
- if($items.Count -eq 0){throw 'Aucun coffre de test retrouve. Creer une identite d abord.'}
+ if($items.Count -eq 0){throw 'Aucun Quantic ID local retrouve. Creez d abord votre Quantic ID dans Identite.'}
  if($items.Count -eq 1){return [string]$items[0].directory}
  $selector=New-Object Windows.Forms.Form
  $selector.Text='Choisir mon identite locale'
@@ -310,7 +310,7 @@ function Choose-SyntheticDirectory {
  $selector.BackColor=[Drawing.Color]::FromArgb(19,25,35)
  $selector.ForeColor=[Drawing.Color]::WhiteSmoke
  $label=New-Object Windows.Forms.Label
- $label.Text='Choisissez un coffre fictif deja cree sur cet ordinateur.'
+ $label.Text='Choisissez votre Quantic ID local deja cree sur cet ordinateur.'
  $label.SetBounds(15,14,550,32);$selector.Controls.Add($label)
  $list=New-Object Windows.Forms.ComboBox
  $list.DropDownStyle='DropDownList';$list.SetBounds(15,53,550,29)
@@ -707,7 +707,7 @@ $form.Controls.Add($contactGuide)
 $script:desktopContactAction={
  $contactGuide.Enabled=$false
  try{Show-SyntheticContactGuide}catch{
-  [Windows.Forms.MessageBox]::Show('Carnet de laboratoire indisponible. Creer ou ouvrir d abord un coffre de test.','Contact non configure','OK','Warning')|Out-Null
+  [Windows.Forms.MessageBox]::Show('Contacts indisponibles. Creez ou ouvrez d abord votre Quantic ID dans Identite.','Contact non configure','OK','Warning')|Out-Null
  }finally{$contactGuide.Enabled=$true}
 }
 $contactGuide.Add_Click($script:desktopContactAction)
@@ -736,7 +736,7 @@ $script:desktopOpenAction={
   $folder=Choose-SyntheticDirectory
   if(-not $folder){return}
   $r=Invoke-LocalIdentity $false $folder
-  [Windows.Forms.MessageBox]::Show(('Cles classiques et post-quantiques deverrouillees localement : '+$r.address+[Environment]::NewLine+'Aucune session distante : contacts, autorites et relais restent a configurer pour la messagerie.'),'Coffre de test verifie','OK','Information')|Out-Null
+  [Windows.Forms.MessageBox]::Show(('Cles classiques et post-quantiques deverrouillees localement : '+$r.address+[Environment]::NewLine+'Aucune session distante : contacts, autorites et relais restent a configurer pour la messagerie.'),'Quantic ID verifie','OK','Information')|Out-Null
  }catch{
   [Windows.Forms.MessageBox]::Show('Deverrouillage refuse : secrets ou fichiers non verifies. Aucune session ni message envoye.','Coffre verrouille','OK','Warning')|Out-Null
  }finally{$openIdentity.Enabled=$true}

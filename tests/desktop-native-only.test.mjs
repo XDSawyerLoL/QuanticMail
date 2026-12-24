@@ -325,3 +325,20 @@ test('Hub pages for functions 1 to 5 and the window frame carry no « laboratoir
  assert.match(fn,/Get-DesktopControlsDeep \$script:desktopBody/);
  assert.match(fn,/desktopState,\$script:desktopFooter,\$script:desktopAlpha/);
 });
+
+test('Hub messages reached from Identité, Coffre-fort and Paramètres carry no « laboratoire / test » wording (HUB-V1 criterion 8)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const cut=(a,b)=>{const i=ps.indexOf(a),j=ps.indexOf(b,i+1);assert.ok(i>=0&&j>i,a);return ps.slice(i,j);};
+ const reached=[
+  cut('function Choose-SyntheticDirectory {','function Show-SyntheticContactGuide {'),
+  cut('$script:desktopContactAction={','$contactGuide.Add_Click('),
+  cut('$script:desktopCreateAction={','$createIdentity.Add_Click('),
+  cut('$script:desktopOpenAction={','$openIdentity.Add_Click('),
+  cut('function Choose-DesktopEnrollment {','function Start-DesktopReceipt('),
+  cut('function Get-DesktopHubVersion(','function Desktop-BackupRow('),
+ ].join('\n');
+ const literals=[...reached.matchAll(/'([^'\n]*)'/g)].map(m=>m[1]).join(' | ');
+ assert.doesNotMatch(literals,/laboratoire|\bde\s+test\b|fictif|fictive/i);
+ assert.doesNotMatch(literals,/inviolable|certifié|breveté/i);
+ assert.match(ps,/throw 'Aucun Quantic ID local retrouve\. Creez d abord votre Quantic ID dans Identite\.'/);
+});
