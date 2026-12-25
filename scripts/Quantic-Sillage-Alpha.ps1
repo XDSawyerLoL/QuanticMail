@@ -1694,6 +1694,44 @@ function Test-DesktopProductTexts {
   if($text -match $banned){throw ('Lab wording on page '+$page+': '+$Matches[0])}
  }
 }
+function Test-DesktopHomeGrid {
+ # Critère 7 (maquette) : Accueil en grille 3 x 2 de cartes de service de même taille,
+ # une seule action par carte vers une page existante, sixième carte = état de l'espace.
+ Show-DesktopPage 'Accueil'
+ $cards=@($script:desktopBody.Controls|Where-Object {$_.Name -ceq 'HomeServiceCard'}|Sort-Object Top,Left)
+ if($cards.Count -ne 6){throw ('Home must show 6 service cards, found '+$cards.Count)}
+ $near={param($values) $groups=@();foreach($v in ($values|Sort-Object)){if($groups.Count -eq 0 -or ($v-$groups[-1]) -gt 3){$groups+=$v}};$groups}
+ if(@(& $near @($cards|ForEach-Object {$_.Left})).Count -ne 3 -or @(& $near @($cards|ForEach-Object {$_.Top})).Count -ne 2){throw 'Home cards not in a 3 x 2 grid'}
+ foreach($c in $cards){if([Math]::Abs($c.Width-$cards[0].Width) -gt 3 -or [Math]::Abs($c.Height-$cards[0].Height) -gt 3){throw 'Home cards differ in size'}}
+ foreach($c in $cards){
+  $actions=@($c.Controls|Where-Object {$_ -is [Windows.Forms.ButtonBase]})
+  if($actions.Count -ne 1 -or ([string]$actions[0].Tag) -notin $script:desktopPages){throw 'Home card action missing or not linked to a page'}
+ }
+ $last=$cards[5];$t=($last.Controls|ForEach-Object {[string]$_.Text}) -join ' '
+ if($t -notmatch "État de l'espace" -or ([string]@($last.Controls|Where-Object {$_ -is [Windows.Forms.ButtonBase]})[0].Tag) -cne 'Protection'){throw 'Sixth home card is not the space status card'}
+}
+function Test-DesktopKeyboardReach {
+ # Critère 7 (« navigation au clavier, actions atteignables ») : sur chaque page,
+ # la touche Tab atteint chaque bouton visible et actif de la page et de la barre latérale.
+ # On ne fait que déplacer le focus : aucune action n'est déclenchée.
+ foreach($page in $script:desktopPages){
+  Show-DesktopPage $page
+  [Windows.Forms.Application]::DoEvents()
+  $expected=@(@(Get-DesktopControlsDeep $script:desktopBody)+@($script:desktopNav)|Where-Object {$_ -is [Windows.Forms.ButtonBase] -and $_.Visible -and $_.Enabled})
+  foreach($b in $expected){if(-not $b.TabStop){throw ('Button out of Tab order: '+$page+' / '+$b.Text)}}
+  $start=@($script:desktopNav|Where-Object {$_.Tag -eq $page})[0]
+  $form.ActiveControl=$start
+  if($form.ActiveControl -ne $start){throw ('Sidebar button cannot take focus: '+$page)}
+  $seen=New-Object 'System.Collections.Generic.HashSet[object]'
+  for($i=0;$i -lt 400;$i++){
+   $null=$seen.Add($form.ActiveControl)
+   $null=$form.SelectNextControl($form.ActiveControl,$true,$true,$true,$true)
+   if($form.ActiveControl -eq $start){break}
+  }
+  foreach($b in $expected){if(-not $seen.Contains($b)){throw ('Button unreachable with Tab: '+$page+' / '+$b.Text)}}
+ }
+ Show-DesktopPage 'Accueil'
+}
 function Show-DesktopPage([string]$name){
  if($name -notin $script:desktopPages){throw 'Page inconnue'}
  $script:desktopCurrent=$name
@@ -2133,6 +2171,8 @@ if ($SelfTest) {
     if($actualDpi -ne [int]$expectedDpi){throw ('Wrong effective Windows DPI: expected '+$expectedDpi+' measured '+$actualDpi)}
    }
    Write-Output ("Actual Windows window DPI: {0}; effective scale: {1:N0}% (not a multi-DPI proof)" -f $actualDpi,($actualDpi/96.0*100))
+   Test-DesktopHomeGrid
+   Test-DesktopKeyboardReach
    $captureEnabled=([bool]$env:QUANTIC_UI_TEST_CAPTURE -and [bool]$env:RUNNER_TEMP)
    $captureRecords=New-Object 'System.Collections.Generic.List[object]'
    $screen=[Windows.Forms.Screen]::FromHandle($form.Handle)

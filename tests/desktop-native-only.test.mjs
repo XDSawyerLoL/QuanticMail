@@ -342,3 +342,21 @@ test('Hub messages reached from Identité, Coffre-fort and Paramètres carry no 
  assert.doesNotMatch(literals,/inviolable|certifié|breveté/i);
  assert.match(ps,/throw 'Aucun Quantic ID local retrouve\. Creez d abord votre Quantic ID dans Identite\.'/);
 });
+
+test('Hub home is a 3 x 2 service grid and every page action is reachable with Tab (HUB-V1 criterion 7)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const grid=ps.slice(ps.indexOf('function Test-DesktopHomeGrid {'),ps.indexOf('function Test-DesktopKeyboardReach {'));
+ assert.match(grid,/\$cards\.Count -ne 6/);
+ assert.match(grid,/Count -ne 3 -or .*Count -ne 2\)\{throw 'Home cards not in a 3 x 2 grid'\}/);
+ assert.match(grid,/-notin \$script:desktopPages/);
+ assert.match(grid,/État de l'espace/);
+ const keys=ps.slice(ps.indexOf('function Test-DesktopKeyboardReach {'),ps.indexOf('function Show-DesktopPage('));
+ assert.match(keys,/foreach\(\$page in \$script:desktopPages\)/);
+ assert.match(keys,/SelectNextControl/);
+ assert.match(keys,/Button unreachable with Tab/);
+ // Moving focus only: the keyboard check must never press or invoke an action.
+ assert.doesNotMatch(keys,/PerformClick|Invoke-DesktopAction|SendKeys/);
+ // Both checks run in the Windows self-test, on the shown window.
+ const shown=ps.slice(ps.indexOf('  $form.Show()\n  try{'),ps.indexOf('   $captureEnabled='));
+ assert.match(shown,/Test-DesktopHomeGrid\n\s+Test-DesktopKeyboardReach/);
+});
