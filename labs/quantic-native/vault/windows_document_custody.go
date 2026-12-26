@@ -17,6 +17,7 @@ import (
  "regexp"
  "strings"
  "syscall"
+ "unsafe"
 )
 
 const documentMax=8*1024*1024
@@ -143,10 +144,37 @@ func exportDocument(parent,id string,p documentPayload)(string,error){
  if !bytes.Equal(raw,p.Data){return "",portableRefusal}
  return dir,nil
 }
+// Remove one encrypted record from the vault. The record is opened once,
+// without following reparse points and with no sharing, its content is
+// authenticated with this identity's key on that same handle, and only that
+// handle is marked for deletion: no other file can be removed in its place.
+// This removes the vault copy; it is not a secure erasure of the disk.
+var documentSetFileInformation=syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileInformationByHandle")
+func deleteDocument(dir,id string,key []byte,r enrollmentRequest)error{
+ if !documentID.MatchString(id){return portableRefusal}
+ path:=documentFile(dir,id)
+ if _,_,e:=winPathParts(path);e!=nil{return e}
+ ptr,e:=syscall.UTF16PtrFromString(path);if e!=nil{return e}
+ const deleteAccess=0x00010000
+ const openReparsePoint=0x00200000
+ h,e:=syscall.CreateFile(ptr,syscall.GENERIC_READ|deleteAccess,0,nil,syscall.OPEN_EXISTING,openReparsePoint,0);if e!=nil{return e}
+ f:=os.NewFile(uintptr(h),path);if f==nil{syscall.CloseHandle(h);return portableRefusal};defer f.Close()
+ var info syscall.ByHandleFileInformation
+ kind,e:=syscall.GetFileType(h)
+ if e!=nil||kind!=syscall.FILE_TYPE_DISK||syscall.GetFileInformationByHandle(h,&info)!=nil||info.FileAttributes&(0x10|0x400)!=0||info.NumberOfLinks!=1||info.FileSizeHigh!=0||info.FileSizeLow==0||info.FileSizeLow>documentRecordMax{return portableRefusal}
+ raw,e:=io.ReadAll(io.LimitReader(f,documentRecordMax+1));if e!=nil||len(raw)!=int(info.FileSizeLow){clear(raw);return portableRefusal}
+ p,e:=openDocument(key,r.Claim.Address,r.Claim.DeviceID,id,raw);clear(raw);if e!=nil{return e};clear(p.Data)
+ disposition:=byte(1) // FILE_DISPOSITION_INFO{DeleteFile:TRUE}
+ ok,_,ce:=documentSetFileInformation.Call(uintptr(h),4,uintptr(unsafe.Pointer(&disposition)),1)
+ if ok==0{if ce!=nil&&ce!=syscall.Errno(0){return ce};return portableRefusal}
+ if e=f.Close();e!=nil{return e}
+ if _,e=os.Lstat(path);!os.IsNotExist(e){return portableRefusal}
+ return nil
+}
 func windowsDocumentCLI(args []string)error{
  if len(args)!=3{return portableRefusal}
  op,dir:=args[1],args[2]
- if op!="--gui-document-list-lab"&&op!="--gui-document-import-lab"&&op!="--gui-document-export-lab"{return portableRefusal}
+ if op!="--gui-document-list-lab"&&op!="--gui-document-import-lab"&&op!="--gui-document-export-lab"&&op!="--gui-document-delete-lab"{return portableRefusal}
  r,e:=readPendingEnrollment(dir);if e!=nil{return e}
  raw,e:=io.ReadAll(io.LimitReader(os.Stdin,4097));if e!=nil||len(raw)>4096{return portableRefusal}
  var req documentRequest
@@ -157,7 +185,7 @@ func windowsDocumentCLI(args []string)error{
  pqw,e:=winGUIPassphrase("Secret post-quantique de l'appareil",true);if e!=nil{return e};defer clear(pqw)
  draft,e:=readLocalCustody(dir,"draft",r,pw,pqw);if e!=nil{return e};defer clear(draft)
  key,e:=documentKey(draft,r);if e!=nil{return e};defer clear(key)
- return executeDocument(op,dir,key,r,req,os.Stdout,func()bool{return winGUIApprove("Exporter une copie DECHIFFREE vers un dossier prive neuf ? Le coffre conserve l'original chiffre.")})
+ return executeDocument(op,dir,key,r,req,os.Stdout,documentApproval)
 }
 func validateDocumentRequest(op string,req *documentRequest)error{
  switch op{
@@ -168,11 +196,20 @@ func validateDocumentRequest(op string,req *documentRequest)error{
   if len(req.Paths)<1||len(req.Paths)>8{return portableRefusal}
   for i,p:=range req.Paths{if _,_,e:=winPathParts(p);e!=nil{return e};for _,q:=range req.Paths[:i]{if strings.EqualFold(p,q){return portableRefusal}}}
  case "--gui-document-export-lab":if req.Path==""||len(req.Paths)!=0||!documentID.MatchString(req.ID){return portableRefusal}
+ case "--gui-document-delete-lab":if req.Path!=""||len(req.Paths)!=0||!documentID.MatchString(req.ID){return portableRefusal}
  default:return portableRefusal
  }
  return nil
 }
-func executeDocument(op,dir string,key []byte,r enrollmentRequest,req documentRequest,out io.Writer,approveExport func()bool)error{
+// Native confirmation text for each operation that needs one.
+func documentApproval(op string)bool{
+ switch op{
+ case "--gui-document-export-lab":return winGUIApprove("Exporter une copie DECHIFFREE vers un dossier prive neuf ? Le coffre conserve l'original chiffre.")
+ case "--gui-document-delete-lab":return winGUIApprove("Supprimer definitivement ce document du coffre ? Sa copie chiffree sera retiree. Les copies deja exportees ne sont pas touchees.")
+ }
+ return false
+}
+func executeDocument(op,dir string,key []byte,r enrollmentRequest,req documentRequest,out io.Writer,approve func(op string)bool)error{
  hs,e:=winLockDirectory(dir,true);if e!=nil{return e};defer winClose(hs)
  switch op{
  case "--gui-document-import-lab":
@@ -197,9 +234,16 @@ func executeDocument(op,dir string,key []byte,r enrollmentRequest,req documentRe
   return json.NewEncoder(out).Encode(map[string]any{"labOnly":true,"status":"listed","documents":entries})
  case "--gui-document-export-lab":
   p,e:=readDocument(dir,req.ID,key,r);if e!=nil{return e};defer clear(p.Data)
-  if !approveExport(){return portableRefusal}
+  if !approve(op){return portableRefusal}
   if _,e=exportDocument(req.Path,req.ID,p);e!=nil{return e}
   return json.NewEncoder(out).Encode(map[string]any{"labOnly":true,"status":"exported"})
+ case "--gui-document-delete-lab":
+  // Authenticate before asking, so a missing or foreign record is refused
+  // without a confirmation window; deleteDocument authenticates again.
+  p,e:=readDocument(dir,req.ID,key,r);if e!=nil{return e};clear(p.Data)
+  if !approve(op){return portableRefusal}
+  if e=deleteDocument(dir,req.ID,key,r);e!=nil{return e}
+  return json.NewEncoder(out).Encode(map[string]any{"labOnly":true,"status":"deleted"})
  }
  return portableRefusal
 }
@@ -213,7 +257,7 @@ type documentSessionRequest struct {
  Operation string `json:"operation"`
  Request documentRequest `json:"request"`
 }
-func serveDocumentSession(dir string,r enrollmentRequest,key []byte,in io.Reader,out io.Writer,lifetime time.Duration,approve func()bool,receiptKeys ...[]byte)error{
+func serveDocumentSession(dir string,r enrollmentRequest,key []byte,in io.Reader,out io.Writer,lifetime time.Duration,approve func(op string)bool,receiptKeys ...[]byte)error{
  if len(key)!=32||lifetime<=0||len(receiptKeys)>1{return portableRefusal}
  var receiptKey []byte
  if len(receiptKeys)==1{receiptKey=receiptKeys[0];if len(receiptKey)!=32{return portableRefusal}}
@@ -246,9 +290,9 @@ func serveDocumentSession(dir string,r enrollmentRequest,key []byte,in io.Reader
     };continue
    }
    op:=""
-   switch q.Operation{case "list":op="--gui-document-list-lab";case "import":op="--gui-document-import-lab";case "export":op="--gui-document-export-lab";default:return portableRefusal}
+   switch q.Operation{case "list":op="--gui-document-list-lab";case "import":op="--gui-document-import-lab";case "export":op="--gui-document-export-lab";case "delete":op="--gui-document-delete-lab";default:return portableRefusal}
    if e:=validateDocumentRequest(op,&q.Request);e!=nil{return e}
-   if e:=executeDocument(op,dir,key,r,q.Request,out,func()bool{return time.Now().Before(deadline)&&approve()&&time.Now().Before(deadline)});e!=nil{
+   if e:=executeDocument(op,dir,key,r,q.Request,out,func(op string)bool{return time.Now().Before(deadline)&&approve(op)&&time.Now().Before(deadline)});e!=nil{
     if e=enc.Encode(map[string]any{"labOnly":true,"status":"refused"});e!=nil{return e}
    }
   }
@@ -265,7 +309,5 @@ func windowsDocumentSessionCLI(args []string)error{
  draft,e:=readLocalCustody(dir,"draft",r,pw,pqw);if e!=nil{return e};defer clear(draft)
  receipt,e:=readLocalCustody(dir,"receipt",r,pw,pqw);clear(pw);clear(pqw);if e!=nil{return e};defer clear(receipt)
  key,e:=documentKey(draft,r);clear(draft);if e!=nil{return e};defer clear(key)
- return serveDocumentSession(dir,r,key,os.Stdin,os.Stdout,5*time.Minute,func()bool{
-  return winGUIApprove("Exporter une copie DECHIFFREE vers un dossier prive neuf ?")
- },receipt)
+ return serveDocumentSession(dir,r,key,os.Stdin,os.Stdout,5*time.Minute,documentApproval,receipt)
 }

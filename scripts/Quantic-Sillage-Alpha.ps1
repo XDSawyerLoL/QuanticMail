@@ -151,18 +151,52 @@ function New-OperationArguments($Action,[string]$Directory,[string]$InputName,[s
  }
  return ,$a
 }
-# Native GUI identity test. Passwords never pass through PowerShell.
-function Invoke-LocalIdentity([bool]$Create,[string]$Location) {
+# Pseudonym of the person's local Quantic ID (HUB-V1 criterion 2). Public label
+# only; same rule as validPseudonym in labs/quantic-native/vault/identity_pseudonym.go.
+$QuanticPseudonymPattern='^(?!.*[._-]{2})[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$'
+$QuanticReservedPseudonyms=@('alpha','admin','administrateur','quantic','quanticsillage','quantic-sillage','support','securite','security','root','system','systeme','operateur','operator','test')
+function Test-QuanticPseudonym([string]$Name){
+ return ($Name -cmatch $QuanticPseudonymPattern -and $QuanticReservedPseudonyms -cnotcontains $Name)
+}
+# First-run step 1: choose the pseudonym in a native window. No secret is typed here:
+# both passphrases are asked later by Vault-PQ-lab.exe in its own native windows.
+function Read-QuanticPseudonym {
+ $dlg=New-Object Windows.Forms.Form
+ $dlg.Text='Quantic ID | Bienvenue';$dlg.StartPosition='CenterParent'
+ $dlg.FormBorderStyle='FixedDialog';$dlg.MaximizeBox=$false;$dlg.MinimizeBox=$false
+ $dlg.ClientSize=New-Object Drawing.Size(520,250)
+ $intro=New-Object Windows.Forms.Label
+ $intro.Text=('Etape 1 sur 3 : choisissez votre pseudonyme.'+[Environment]::NewLine+'Il apparaitra devant votre adresse : pseudonyme~code-aleatoire@quantic.'+[Environment]::NewLine+'Etapes 2 et 3 : deux phrases secretes differentes, dans des fenetres separees. Elles restent sur cet ordinateur.')
+ $intro.SetBounds(16,14,488,74);$dlg.Controls.Add($intro)
+ $box=New-Object Windows.Forms.TextBox;$box.SetBounds(16,96,488,28);$box.MaxLength=32;$dlg.Controls.Add($box)
+ $rule=New-Object Windows.Forms.Label
+ $rule.Text='3 a 32 caracteres : minuscules, chiffres, point, tiret ou souligne (pas au debut ni a la fin, jamais deux de suite).'
+ $rule.SetBounds(16,130,488,40);$dlg.Controls.Add($rule)
+ $ok=New-Object Windows.Forms.Button;$ok.Text='Continuer';$ok.SetBounds(296,190,100,34);$ok.Enabled=$false;$dlg.Controls.Add($ok)
+ $cancel=New-Object Windows.Forms.Button;$cancel.Text='Annuler';$cancel.SetBounds(404,190,100,34);$cancel.DialogResult='Cancel';$dlg.Controls.Add($cancel)
+ $dlg.AcceptButton=$ok;$dlg.CancelButton=$cancel
+ $box.Add_TextChanged({$ok.Enabled=(Test-QuanticPseudonym $box.Text)})
+ $ok.Add_Click({if(Test-QuanticPseudonym $box.Text){$dlg.DialogResult='OK';$dlg.Close()}})
+ try{
+  if($dlg.ShowDialog() -ne 'OK'){return $null}
+  $name=$box.Text
+  if(-not (Test-QuanticPseudonym $name)){return $null}
+  return $name
+ }finally{$dlg.Dispose()}
+}
+# Native GUI identity. Passwords never pass through PowerShell.
+function Invoke-LocalIdentity([bool]$Create,[string]$Location,[string]$Pseudonym='') {
+ if($Pseudonym -ne '' -and (-not $Create -or -not (Test-QuanticPseudonym $Pseudonym))){throw 'Pseudonyme refuse.'}
  if($Location -cnotmatch '^[A-Za-z]:\\[A-Za-z0-9_. -]+(?:\\[A-Za-z0-9_. -]+)*$'){throw 'Emplacement local refuse.'}
  foreach($part in $Location.Substring(3).Split('\')){
   if($part -in @('.','..') -or $part.EndsWith('.') -or $part.EndsWith(' ')){throw 'Chemin ambigu.'}
  }
  $vault=Join-Path $root 'bin\Vault-PQ-lab.exe'
  if((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ine $TrustedBinarySha256){throw 'Fournisseur natif non approuve.'}
- $operation=if($Create){'--gui-create-synthetic-identity-lab'}else{'--gui-open-synthetic-identity-lab'}
+ $operation=if($Create -and $Pseudonym -ne ''){'--gui-create-local-identity'}elseif($Create){'--gui-create-synthetic-identity-lab'}else{'--gui-open-synthetic-identity-lab'}
  $psi=New-Object Diagnostics.ProcessStartInfo
  $psi.FileName=$vault
- $psi.Arguments=('{0} "{1}"' -f $operation,$Location)
+ $psi.Arguments=if($Pseudonym -ne ''){('{0} "{1}" {2}' -f $operation,$Location,$Pseudonym)}else{('{0} "{1}"' -f $operation,$Location)}
  $psi.WorkingDirectory=(Join-Path $root 'bin')
  $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
  $psi.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
@@ -181,7 +215,10 @@ function Invoke-LocalIdentity([bool]$Create,[string]$Location) {
   $r=ConvertFrom-Json -InputObject $raw
   if($r.labOnly -ne $true -or $r.remotelyEnrolled -ne $false -or
      $r.address -cnotmatch '^[a-z0-9][a-z0-9._-]{2,31}~[0-9a-f]{32}@quantic$'){throw 'Identite non verifiee.'}
-  if($Create){
+  if($Create -and $Pseudonym -ne ''){
+   if($r.status -cne 'local-identity-created-not-enrolled' -or -not $r.address.StartsWith($Pseudonym+'~',[StringComparison]::Ordinal) -or
+      $r.dir -cnotmatch ('^'+[Regex]::Escape($Location)+'\\quantic-test-[0-9a-f]{16}$')){throw 'Creation non confirmee.'}
+  }elseif($Create){
    if($r.status -cne 'synthetic-identity-created-local-only' -or
       $r.dir -cnotmatch ('^'+[Regex]::Escape($Location)+'\\quantic-test-[0-9a-f]{16}$')){throw 'Creation non confirmee.'}
   }elseif($r.status -cne 'synthetic-identity-keys-unlocked-local-only'){throw 'Deverrouillage non confirme.'}
@@ -238,7 +275,9 @@ function Invoke-SyntheticHelper([string]$Mode,[string]$Location,[string]$InputTe
     foreach($item in $result.identities){
      if($item.labOnly -ne $true -or $item.remotelyEnrolled -ne $false -or
         $item.directory -cnotmatch ('^'+[Regex]::Escape($Location)+'\\quantic-test-[0-9a-f]{16}$') -or
-        $item.address -cnotmatch '^alpha~[0-9a-f]{32}@quantic$'){throw 'Registre refuse.'}
+        $item.address -cnotmatch '^[a-z0-9][a-z0-9._-]{2,31}~[0-9a-f]{32}@quantic$' -or
+        $item.address.Substring($item.address.IndexOf('~')+1,16) -cne $item.directory.Substring($item.directory.Length-16) -or
+        ($item.address.StartsWith('alpha~',[StringComparison]::Ordinal) -eq $false -and -not (Test-QuanticPseudonym $item.address.Substring(0,$item.address.IndexOf('~'))))){throw 'Registre refuse.'}
     }
    }
    'share' {
@@ -262,7 +301,7 @@ function Choose-SyntheticDirectory {
  $base=[Environment]::GetFolderPath('LocalApplicationData')
  $data=Invoke-SyntheticHelper 'list' $base
  $items=@($data.identities)
- if($items.Count -eq 0){throw 'Aucun coffre de test retrouve. Creer une identite d abord.'}
+ if($items.Count -eq 0){throw 'Aucun Quantic ID local retrouve. Creez d abord votre Quantic ID dans Identite.'}
  if($items.Count -eq 1){return [string]$items[0].directory}
  $selector=New-Object Windows.Forms.Form
  $selector.Text='Choisir mon identite locale'
@@ -271,7 +310,7 @@ function Choose-SyntheticDirectory {
  $selector.BackColor=[Drawing.Color]::FromArgb(19,25,35)
  $selector.ForeColor=[Drawing.Color]::WhiteSmoke
  $label=New-Object Windows.Forms.Label
- $label.Text='Choisissez un coffre fictif deja cree sur cet ordinateur.'
+ $label.Text='Choisissez votre Quantic ID local deja cree sur cet ordinateur.'
  $label.SetBounds(15,14,550,32);$selector.Controls.Add($label)
  $list=New-Object Windows.Forms.ComboBox
  $list.DropDownStyle='DropDownList';$list.SetBounds(15,53,550,29)
@@ -650,7 +689,7 @@ $quit.SetBounds(556,812,180,42);$form.Controls.Add($quit)
 $quit.DialogResult=[Windows.Forms.DialogResult]::Cancel;$form.CancelButton=$quit
 $form.AcceptButton=$run
 $createIdentity=New-Object Windows.Forms.Button
-$createIdentity.Text='Creer mon identite de test'
+$createIdentity.Text='Creer mon Quantic ID'
 $createIdentity.SetBounds(24,591,712,43)
 $createIdentity.ForeColor=[Drawing.Color]::Black
 $createIdentity.BackColor=[Drawing.Color]::FromArgb(192,212,200)
@@ -668,7 +707,7 @@ $form.Controls.Add($contactGuide)
 $script:desktopContactAction={
  $contactGuide.Enabled=$false
  try{Show-SyntheticContactGuide}catch{
-  [Windows.Forms.MessageBox]::Show('Carnet de laboratoire indisponible. Creer ou ouvrir d abord un coffre de test.','Contact non configure','OK','Warning')|Out-Null
+  [Windows.Forms.MessageBox]::Show('Contacts indisponibles. Creez ou ouvrez d abord votre Quantic ID dans Identite.','Contact non configure','OK','Warning')|Out-Null
  }finally{$contactGuide.Enabled=$true}
 }
 $contactGuide.Add_Click($script:desktopContactAction)
@@ -681,9 +720,11 @@ $script:desktopCreateAction={
  $createIdentity.Enabled=$false
  try{
   $parent=[Environment]::GetFolderPath('LocalApplicationData')
-  $r=Invoke-LocalIdentity $true $parent
+  $pseudonym=Read-QuanticPseudonym
+  if(-not $pseudonym){return}
+  $r=Invoke-LocalIdentity $true $parent $pseudonym
   $script:latestSyntheticDirectory=$r.dir
-  [Windows.Forms.MessageBox]::Show(('Coffre prive cree : '+$r.address+[Environment]::NewLine+'Cliquez sur Ouvrir mon coffre pour tester les deux secrets.'+[Environment]::NewLine+'Aucune inscription distante ou contact cree.'),'Identite fictive creee','OK','Information')|Out-Null
+  [Windows.Forms.MessageBox]::Show(('Votre Quantic ID local est cree : '+$r.address+[Environment]::NewLine+'Il est enregistre sur cet ordinateur seulement, protege par vos deux phrases secretes.'+[Environment]::NewLine+'Aucun compte en ligne ni contact cree. Cliquez sur Ouvrir mon coffre pour le verifier.'),'Quantic ID cree','OK','Information')|Out-Null
  }catch{
   [Windows.Forms.MessageBox]::Show('Creation non confirmee. Un dossier partiel peut subsister : aucune suppression ou reutilisation automatique. Disque NTFS et chemin Windows compatible requis.','Creation refusee','OK','Warning')|Out-Null
  }finally{$createIdentity.Enabled=$true}
@@ -695,7 +736,7 @@ $script:desktopOpenAction={
   $folder=Choose-SyntheticDirectory
   if(-not $folder){return}
   $r=Invoke-LocalIdentity $false $folder
-  [Windows.Forms.MessageBox]::Show(('Cles classiques et post-quantiques deverrouillees localement : '+$r.address+[Environment]::NewLine+'Aucune session distante : contacts, autorites et relais restent a configurer pour la messagerie.'),'Coffre de test verifie','OK','Information')|Out-Null
+  [Windows.Forms.MessageBox]::Show(('Cles classiques et post-quantiques deverrouillees localement : '+$r.address+[Environment]::NewLine+'Aucune session distante : contacts, autorites et relais restent a configurer pour la messagerie.'),'Quantic ID verifie','OK','Information')|Out-Null
  }catch{
   [Windows.Forms.MessageBox]::Show('Deverrouillage refuse : secrets ou fichiers non verifies. Aucune session ni message envoye.','Coffre verrouille','OK','Warning')|Out-Null
  }finally{$openIdentity.Enabled=$true}
@@ -908,7 +949,7 @@ function Desktop-HomeCard($parent,[string]$title,[string]$description,[string]$b
  $name=Desktop-Label $panel $title 68 15 180 39 12 $true
  $name.TextAlign='MiddleLeft'
  $name.Font=New-Object Drawing.Font('Segoe UI Semibold',16,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
- $desc=Desktop-Label $panel $description 17 64 226 36 10
+ $desc=Desktop-Label $panel $description 17 63 226 39 10
  $desc.ForeColor=$script:desktopColors.Muted
  $panel.Add_Paint({param($sender,$e)
   $pen=New-Object Drawing.Pen($script:desktopColors.Border)
@@ -988,10 +1029,13 @@ function Invoke-DesktopAction([string]$tag){
   'credential' {Invoke-DesktopNativeAction 'PrepareMailboxCredential';return}
   'activation' {Invoke-DesktopNativeAction 'ImportMailboxActivation';return}
   'session-lock' {Close-DesktopDocumentSession;return}
-  'session-open' {try{$null=Open-DesktopDocumentSession}catch{[Windows.Forms.MessageBox]::Show('Ouverture non confirmée. Préparez une identité de laboratoire dans Identité.','Quantic Sillage','OK','Warning')|Out-Null};return}
+  'session-open' {try{$null=Open-DesktopDocumentSession}catch{[Windows.Forms.MessageBox]::Show('Ouverture non confirmée. Créez d''abord votre Quantic ID dans Identité.','Quantic Sillage','OK','Warning')|Out-Null};return}
   'doc-import' {Start-DesktopDocument 'import';return}
   'doc-list' {Start-DesktopDocument 'list';return}
   'doc-export' {Start-DesktopDocument 'export';return}
+  'doc-delete' {Start-DesktopDocument 'delete';return}
+  'vault-backup' {Start-DesktopVaultBackup;return}
+  'vault-restore' {Start-DesktopVaultRestore;return}
   'pay-demo' {Start-DesktopPayDemo;return}
   'refresh-protection' {Refresh-DesktopProtection;return}
   'sentinel-enable' {Set-DesktopSentinelProtection $true;return}
@@ -1143,21 +1187,43 @@ function Set-DesktopSentinelProtection([bool]$enable){
  }finally{Refresh-DesktopProtection}
 }
 
+# HUB-V1 criterion 4: only a fresh Sentinel signal is reported as active; every
+# check that cannot be read locally says "indisponible", never a reassuring state.
+function Get-DesktopProtectionText([string]$state,[int]$count){
+ $title=switch($state){
+  'fresh' {'Verrous signalés actifs'}
+  'none' {'Aucune sauvegarde configurée'}
+  'absent' {'Sentinel non installé · vérification indisponible'}
+  'unconfirmed' {'Protection non confirmée'}
+  default {'Vérification indisponible'}
+ }
+ $detail=if($state -eq 'fresh'){
+  ('{0} sauvegarde(s) signalée(s) par Sentinel. Signal récent, non authentifié.' -f $count)
+ }else{'Aucune garantie de protection ne peut être déduite de cet état.'}
+ return @{Title=$title;Detail=$detail}
+}
+
 function Refresh-DesktopProtection {
  if($script:desktopCurrent -ne 'Protection' -or -not $script:desktopProtectionTitle -or $script:desktopProtectionTitle.IsDisposed){return}
  $r=Read-DesktopSentinelState
- $script:desktopProtectionTitle.Text=switch($r.State){
-  'fresh' {'Verrous signalés actifs'}
-  'none' {'Aucune sauvegarde configurée'}
-  'absent' {'Agent absent ou état non disponible'}
-  'unconfirmed' {'Protection non confirmée'}
-  default {'État indéterminé'}
- }
- $script:desktopProtectionDetail.Text=if($r.State -eq 'fresh'){
-  ('{0} sauvegarde(s) signalée(s) par Sentinel. Signal récent, non authentifié.' -f $r.Count)
- }else{'Aucune garantie de protection ne peut être déduite de cet état.'}
+ $t=Get-DesktopProtectionText ([string]$r.State) ([int]$r.Count)
+ $script:desktopProtectionTitle.Text=$t.Title
+ $script:desktopProtectionDetail.Text=$t.Detail
  $script:desktopProtectionTime.Text='Dernière lecture locale : '+[DateTime]::Now.ToString('HH:mm:ss')
 }
+
+function Test-DesktopProtectionText {
+ foreach($state in @('absent','unknown','','corrupt')){
+  $t=Get-DesktopProtectionText $state 3
+  if($t.Title -notmatch 'indisponible'){throw "Unavailable check not reported as indisponible: $state"}
+  if($t.Detail -match 'signalée'){throw "Unavailable check reported as signaled: $state"}
+ }
+ foreach($state in @('none','unconfirmed','absent','unknown')){
+  if((Get-DesktopProtectionText $state 3).Title -match 'actif'){throw "Non-fresh state reported active: $state"}
+ }
+ if((Get-DesktopProtectionText 'fresh' 2).Detail -notmatch '^2 sauvegarde'){throw 'Fresh count lost'}
+}
+
 function Test-DesktopSentinelReadOnly {
  $name='Local\QuanticDesktop-CI-'+[Guid]::NewGuid().ToString('N')
  $status=$null;$pulse=$null
@@ -1261,13 +1327,13 @@ function Choose-DesktopEnrollment {
  $r=Invoke-EnrollmentNative 'list' $parent
  if($r.status -cne 'pending-enrollment-candidates-only' -or $r.candidates.Count -gt 32){throw 'Registre non reconnu'}
  $items=@($r.candidates)
- if($items.Count -eq 0){throw 'Préparez une identité de laboratoire dans Identité.'}
+ if($items.Count -eq 0){throw 'Créez d''abord votre Quantic ID dans Identité.'}
  foreach($item in $items){
   if($item.directory -cnotmatch ('^'+[Regex]::Escape($parent)+'\\quantic-enroll-[0-9a-f]{16}$') -or $item.address -cnotmatch '^[a-z0-9][a-z0-9._-]{2,31}~[0-9a-f]{32}@quantic$'){throw 'Identité non reconnue'}
  }
  $dlg=New-Object Windows.Forms.Form
  $dlg.Text='Ouvrir mon espace documentaire';$dlg.StartPosition='CenterParent';$dlg.ClientSize=New-Object Drawing.Size(560,180)
- $null=Desktop-Label $dlg 'Sélectionnez une identité locale de laboratoire.' 20 15 520 36 11
+ $null=Desktop-Label $dlg 'Sélectionnez votre Quantic ID local.' 20 15 520 36 11
  $list=New-Object Windows.Forms.ComboBox;$list.DropDownStyle='DropDownList';$list.SetBounds(20,57,520,35)
  foreach($item in $items){$null=$list.Items.Add([string]$item.address)}
  $list.SelectedIndex=0;$dlg.Controls.Add($list)
@@ -1325,7 +1391,7 @@ function Invoke-DesktopDocument([string]$mode,[string]$path='', [string]$id='', 
   $line=$p.StandardOutput.ReadLineAsync()
   if(-not $line.Wait(240000) -or -not $line.Result -or $line.Result.Length -gt 65536){throw 'Session interrompue'}
   $r=$line.Result|ConvertFrom-Json
-  $expected=switch($mode){'list'{'listed'};'import'{'imported'};'export'{'exported'};'mail-list'{'mail-listed'};'mail-open'{'mail-opened'}}
+  $expected=switch($mode){'list'{'listed'};'import'{'imported'};'export'{'exported'};'delete'{'deleted'};'mail-list'{'mail-listed'};'mail-open'{'mail-opened'}}
   if($r.labOnly -ne $true -or ($r.status -cne $expected -and -not ($mode -eq 'import' -and $r.status -ceq 'partial'))){throw 'Opération non confirmée'}
   return $r
  }catch{Close-DesktopDocumentSession;throw}
@@ -1336,7 +1402,7 @@ function Start-DesktopDocument([string]$mode){
   switch($mode){
    'import' {
     $picker=New-Object Windows.Forms.OpenFileDialog
-    $picker.Title='Choisir jusqu''à 8 fichiers de test (8 Mio chacun maximum)'
+    $picker.Title='Choisir jusqu''à 8 fichiers (8 Mio chacun maximum)'
     $picker.CheckFileExists=$true;$picker.Multiselect=$true
     try{if($picker.ShowDialog($form) -ne 'OK'){return};$paths=@($picker.FileNames)}finally{$picker.Dispose()}
     if($paths.Count -lt 1 -or $paths.Count -gt 8){throw 'Sélection hors limites'}
@@ -1373,10 +1439,20 @@ function Start-DesktopDocument([string]$mode){
     $null=Invoke-DesktopDocument 'export' $path $id
     $script:desktopDocumentStatus.Text='Copie déchiffrée récupérée dans un dossier privé neuf. Le coffre conserve sa copie chiffrée.'
    }
+   'delete' {
+    $i=if($script:desktopDocuments.SelectedIndices.Count -eq 1){$script:desktopDocuments.SelectedIndices[0]}else{-1}
+    if($i -lt 0 -or $i -ge $script:desktopDocumentIDs.Count){throw 'Consultez et sélectionnez un document avant de le supprimer.'}
+    $name=[string]$script:desktopDocuments.Items[$i].Text
+    # The native vault asks for its own confirmation; this window only names the document.
+    if([Windows.Forms.MessageBox]::Show(('Supprimer « {0} » du coffre ? Les copies déjà récupérées ne sont pas touchées.' -f $name),'Quantic Sillage','YesNo','Warning','Button2') -ne 'Yes'){return}
+    $null=Invoke-DesktopDocument 'delete' '' $script:desktopDocumentIDs[$i]
+    Start-DesktopDocument 'list'
+    $script:desktopDocumentStatus.Text=('« {0} » supprimé du coffre. Sa copie chiffrée a été retirée de cet ordinateur.' -f $name)
+   }
   }
  }catch{
   if($mode -eq 'list'){Close-DesktopDocumentSession;Set-DesktopEmptyState $script:desktopDocumentEmpty 'Inventaire non confirmé' $true}
-  $script:desktopDocumentStatus.Text='Action non confirmée : accès, chemin ou limites du laboratoire. Aucun écrasement demandé.'
+  $script:desktopDocumentStatus.Text='Action non confirmée : accès, chemin ou limites du coffre. Aucun écrasement demandé.'
  }
 }
 
@@ -1411,6 +1487,137 @@ function Start-DesktopReceipt([string]$mode){
  }
 }
 
+# HUB-V1 criterion 5: encrypted vault backup and restore from the Settings page.
+# The backup passphrase is typed only in the native vault window (twice for a
+# backup), never in PowerShell, an argument or the environment. The native
+# provider checks paths, ACLs and the archive before any window; a restore
+# always goes to a NEW folder and never touches the vault in service: the
+# restored identity folder is named after its address so the Hub lists it,
+# and an identity already present on this PC is never replaced.
+function Get-DesktopHubVersion([string]$appRoot=$root){
+ $leaf=Split-Path -Leaf (Split-Path -Parent $appRoot)
+ if($leaf -cmatch '^Alpha-([A-Za-z0-9._-]{1,64})$'){return $Matches[1]}
+ return $null
+}
+function Get-DesktopAboutText([string]$version,[string]$binarySha){
+ $v=if($version){'Version '+$version}else{'Version non installée (lancement depuis les sources)'}
+ return ('Quantic Sillage Hub · {0} · coffre natif {1}' -f $v,$binarySha.Substring(0,12).ToLowerInvariant())
+}
+function Test-DesktopLocalPath([string]$path){
+ if($path -cnotmatch '^[A-Za-z]:\\[^"<>|?*\x00-\x1f]+$' -or $path.Length -gt 240){return $false}
+ foreach($part in $path.Substring(3).Split('\')){
+  if($part -eq '' -or $part -in @('.','..') -or $part.EndsWith('.') -or $part.EndsWith(' ')){return $false}
+ }
+ return $true
+}
+function Invoke-DesktopVaultBackup([string]$mode,[string]$source,[string]$target){
+ if($mode -cnotmatch '^(backup|restore-identity)$'){throw 'Action refusée.'}
+ if(-not (Test-DesktopLocalPath $source) -or -not (Test-DesktopLocalPath $target)){throw 'Emplacement refusé.'}
+ if($mode -eq 'restore-identity' -and -not $source.EndsWith('.qvbackup',[StringComparison]::OrdinalIgnoreCase)){throw 'Archive refusée.'}
+ $vault=Join-Path $root 'bin\Vault-PQ-lab.exe'
+ if((Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash -ine $TrustedBinarySha256){throw 'Fournisseur natif non approuvé.'}
+ $psi=New-Object Diagnostics.ProcessStartInfo
+ $psi.FileName=$vault
+ $psi.Arguments=('{0} "{1}" "{2}"' -f $(if($mode -eq 'backup'){'--gui-vault-backup'}else{'--gui-vault-restore-identity'}),$source,$target)
+ $psi.WorkingDirectory=(Join-Path $root 'bin')
+ $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
+ $psi.RedirectStandardOutput=$true
+ $psi.EnvironmentVariables.Clear()
+ $psi.EnvironmentVariables['SystemRoot']=$env:SystemRoot
+ $psi.EnvironmentVariables['WINDIR']=$env:SystemRoot
+ $psi.EnvironmentVariables['PATH']=(Join-Path $root 'bin')+';'+(Join-Path $env:SystemRoot 'System32')
+ $p=New-Object Diagnostics.Process;$p.StartInfo=$psi
+ try{
+  if(-not $p.Start()){throw 'Démarrage natif refusé.'}
+  $out=$p.StandardOutput.ReadToEndAsync()
+  if(-not $p.WaitForExit(600000)){$p.Kill();throw 'Opération interrompue.'}
+  if($p.ExitCode -ne 0){throw 'Opération refusée par le coffre.'}
+  $raw=$out.Result
+  if($raw.Length -lt 20 -or $raw.Length -gt 2048){throw 'Réponse native invalide.'}
+  $r=ConvertFrom-Json -InputObject $raw
+  if($mode -eq 'backup'){
+   if($r.status -cne 'vault-backup-written' -or [string]$r.path -cnotmatch ('^'+[Regex]::Escape($target)+'\\coffre-[0-9]{8}-[0-9]{6}\.qvbackup$') -or [int]$r.files -lt 1){throw 'Sauvegarde non confirmée.'}
+  }elseif($r.status -cnotmatch '^(vault-restored-as-identity|vault-identity-already-present)$' -or [string]$r.dir -cnotmatch ('^'+[Regex]::Escape($target)+'\\quantic-test-[0-9a-f]{16}$') -or [string]$r.address -cnotmatch '^[a-z0-9][a-z0-9._-]{2,31}~[0-9a-f]{32}@quantic$'){throw 'Restauration non confirmée.'}
+  return $r
+ }finally{
+  if(-not $p.HasExited){$p.Kill()}
+  $p.Dispose()
+ }
+}
+function Choose-DesktopVaultIdentity {
+ $base=[Environment]::GetFolderPath('LocalApplicationData')
+ $items=@((Invoke-SyntheticHelper 'list' $base).identities)
+ if($items.Count -eq 0){throw 'Créez d''abord votre Quantic ID dans Identité.'}
+ if($items.Count -eq 1){return $items[0]}
+ $dlg=New-Object Windows.Forms.Form
+ $dlg.Text='Sauvegarder mon coffre';$dlg.StartPosition='CenterParent';$dlg.ClientSize=New-Object Drawing.Size(560,180)
+ $null=Desktop-Label $dlg 'Sélectionnez le Quantic ID local à sauvegarder.' 20 15 520 36 11
+ $list=New-Object Windows.Forms.ComboBox;$list.DropDownStyle='DropDownList';$list.SetBounds(20,57,520,35)
+ foreach($item in $items){$null=$list.Items.Add([string]$item.address)}
+ $list.SelectedIndex=0;$dlg.Controls.Add($list)
+ $ok=New-Object Windows.Forms.Button;$ok.Text='Continuer';$ok.SetBounds(260,115,135,40);$ok.DialogResult='OK';$dlg.Controls.Add($ok);$dlg.AcceptButton=$ok
+ $cancel=New-Object Windows.Forms.Button;$cancel.Text='Annuler';$cancel.SetBounds(405,115,135,40);$cancel.DialogResult='Cancel';$dlg.Controls.Add($cancel);$dlg.CancelButton=$cancel
+ try{if($dlg.ShowDialog($form) -ne 'OK'){return $null};return $items[$list.SelectedIndex]}finally{$dlg.Dispose()}
+}
+function Start-DesktopVaultBackup {
+ try{
+  $chosen=Choose-DesktopVaultIdentity
+  if(-not $chosen){return}
+  $picker=New-Object Windows.Forms.FolderBrowserDialog
+  $picker.Description='Où ranger la sauvegarde chiffrée ? De préférence un autre disque de ce PC. Un dossier « Sauvegardes Quantic Sillage » privé y sera utilisé.'
+  $picker.ShowNewFolderButton=$true
+  try{if($picker.ShowDialog($form) -ne 'OK'){return};$selected=$picker.SelectedPath}finally{$picker.Dispose()}
+  $target=Join-Path $selected 'Sauvegardes Quantic Sillage'
+  # No document session may write to the vault while it is copied.
+  Close-DesktopDocumentSession
+  $r=Invoke-DesktopVaultBackup 'backup' ([string]$chosen.directory) $target
+  [Windows.Forms.MessageBox]::Show(('Sauvegarde chiffrée créée ({0} fichiers) :{1}{2}{1}{1}Gardez la phrase de sauvegarde à part : sans elle, cette sauvegarde est irrécupérable.' -f [int]$r.files,[Environment]::NewLine,[string]$r.path),'Quantic Sillage','OK','Information')|Out-Null
+ }catch{
+  [Windows.Forms.MessageBox]::Show('Sauvegarde non créée. Votre coffre n''a pas été modifié. Le dossier choisi doit accepter des droits d''accès privés (disque NTFS de ce PC) et être hors du coffre.','Quantic Sillage','OK','Warning')|Out-Null
+ }
+}
+function Start-DesktopVaultRestore {
+ try{
+  $picker=New-Object Windows.Forms.OpenFileDialog
+  $picker.Title='Choisir une sauvegarde chiffrée du coffre';$picker.Filter='Sauvegarde Quantic (*.qvbackup)|*.qvbackup';$picker.Multiselect=$false
+  try{if($picker.ShowDialog($form) -ne 'OK'){return};$archive=$picker.FileName}finally{$picker.Dispose()}
+  # The native vault restores into %LOCALAPPDATA%\quantic-test-<16 hex> (the
+  # registry's own naming) only if that folder does not exist yet.
+  $target=[Environment]::GetFolderPath('LocalApplicationData')
+  $r=Invoke-DesktopVaultBackup 'restore-identity' $archive $target
+  if($r.status -ceq 'vault-identity-already-present'){
+   [Windows.Forms.MessageBox]::Show(('Ce Quantic ID est déjà présent sur ce PC :{0}{1}{0}{0}Rien n''a été écrit : le coffre en service n''a été ni remplacé ni modifié.' -f [Environment]::NewLine,[string]$r.address),'Quantic Sillage','OK','Information')|Out-Null
+   return
+  }
+  $script:latestSyntheticDirectory=$null
+  [Windows.Forms.MessageBox]::Show(('Quantic ID restauré :{0}{1}{0}{0}Il est de nouveau disponible dans Identité et Coffre-fort. Dossier : {2}' -f [Environment]::NewLine,[string]$r.address,[string]$r.dir),'Quantic Sillage','OK','Information')|Out-Null
+ }catch{
+  [Windows.Forms.MessageBox]::Show('Restauration non effectuée. Rien n''a été écrit et votre coffre en service n''a pas été modifié.','Quantic Sillage','OK','Warning')|Out-Null
+ }
+}
+function Desktop-BackupRow($parent,[int]$y){
+ $p=Desktop-Section $parent 0 $y 812 76
+ $i=Desktop-Label $p ([string][char]0xE74E) 14 18 39 39 17
+ Set-DesktopIconTile $i 22
+ $null=Desktop-Label $p 'Sauvegarde du coffre' 66 10 360 25 12 $true
+ $d=Desktop-Label $p 'Copie chiffrée par une phrase distincte · restauration dans un dossier neuf.' 66 36 360 38 10
+ $d.ForeColor=$script:desktopColors.Muted
+ foreach($b in @(@('Sauvegarder','vault-backup',440),@('Restaurer','vault-restore',620))){
+  $btn=Desktop-Button $p ($b[0]+'  '+[char]0x203A) $b[1] $b[2] 21 174 34 $false;$btn.FlatAppearance.BorderSize=0;$btn.ForeColor=$script:desktopColors.Blue
+ }
+}
+function Test-DesktopVaultBackupText {
+ if((Get-DesktopHubVersion 'C:\Users\x\AppData\Local\QuanticSillage\Alpha-20261221.1\app') -cne '20261221.1'){throw 'Installed version not read'}
+ if($null -ne (Get-DesktopHubVersion 'C:\src\QuanticMail\scripts')){throw 'Source run shown as a version'}
+ $about=Get-DesktopAboutText $null ('A'*64)
+ if($about -cne 'Quantic Sillage Hub · Version non installée (lancement depuis les sources) · coffre natif aaaaaaaaaaaa'){throw 'About text wrong'}
+ foreach($bad in @('','relative\x','C:\a\..\b','C:\a"b','C:\a\b.','\\server\share\x','C:\a\ b ')){if(Test-DesktopLocalPath $bad){throw "Unsafe path accepted: $bad"}}
+ foreach($good in @('C:\Users\x\Documents\Sauvegardes Quantic Sillage','D:\Archives\coffre-20261221-180000.qvbackup')){if(-not (Test-DesktopLocalPath $good)){throw "Path refused: $good"}}
+ foreach($call in @(@('erase','C:\a','C:\b'),@('backup','C:\a','relative'),@('restore','C:\a\x.qvbackup','C:\b'),@('restore-identity','C:\a\x.zip','C:\b'),@('restore-identity','C:\a\x.qvbackup','relative'))){
+  $refused=$false;try{$null=Invoke-DesktopVaultBackup $call[0] $call[1] $call[2]}catch{$refused=$true}
+  if(-not $refused){throw ('Backup call accepted: '+($call -join ' '))}
+ }
+}
 function Desktop-Section($parent,[int]$x,[int]$y,[int]$w,[int]$h){
  $p=New-Object Windows.Forms.Panel
  $p.BackColor=$script:desktopColors.White
@@ -1418,14 +1625,14 @@ function Desktop-Section($parent,[int]$x,[int]$y,[int]$w,[int]$h){
  return $p
 }
 function Desktop-SettingRow($parent,[string]$title,[string]$detail,[int]$glyph,[int]$y,[string]$action='',[string]$tag=''){
- $p=Desktop-Section $parent 0 $y 812 68
- $i=Desktop-Label $p ([string][char]$glyph) 14 13 39 39 17
+ $p=Desktop-Section $parent 0 $y 812 76
+ $i=Desktop-Label $p ([string][char]$glyph) 14 18 39 39 17
  Set-DesktopIconTile $i 22
- $null=Desktop-Label $p $title 66 9 515 25 12 $true
- $d=Desktop-Label $p $detail 66 35 515 27 10
+ $null=Desktop-Label $p $title 66 10 515 25 12 $true
+ $d=Desktop-Label $p $detail 66 36 515 38 10
  $d.ForeColor=$script:desktopColors.Muted
  if($tag -ceq 'appearance-shadows'){$d.Name='AppearancePersistence'}
- if($action){$b=Desktop-Button $p ($action+'  '+[char]0x203A) $tag 608 17 186 34 $false;$b.FlatAppearance.BorderSize=0;$b.ForeColor=$script:desktopColors.Blue}
+ if($action){$b=Desktop-Button $p ($action+'  '+[char]0x203A) $tag 608 21 186 34 $false;$b.FlatAppearance.BorderSize=0;$b.ForeColor=$script:desktopColors.Blue}
 }
 
 function Desktop-IdentityAction($parent,[string]$title,[string]$detail,[int]$glyph,[string]$tag,[int]$y){
@@ -1436,6 +1643,116 @@ function Desktop-IdentityAction($parent,[string]$title,[string]$detail,[int]$gly
  $button.TextAlign='MiddleLeft';$button.FlatAppearance.BorderSize=0;$button.ForeColor=$script:desktopColors.Ink
  $d=Desktop-Label $p $detail 57 32 224 20 9
  $d.ForeColor=$script:desktopColors.Muted
+}
+# HUB-V1 criterion 6: Messagerie and Paiements stay visible but marked « Bientôt »,
+# with no fictitious content and no button (nothing that looks usable but does nothing).
+function Desktop-ComingSoon($parent,[string]$title,[int]$glyph,[string]$headline,[string]$detail){
+ $null=Desktop-Label $parent $title 0 0 812 36 19 $true
+ $lead=Desktop-Label $parent 'Visible dans le Hub, pas encore disponible.' 0 40 812 26 10
+ $lead.ForeColor=$script:desktopColors.Muted
+ $card=Desktop-Section $parent 0 81 812 196
+ $card.Name='ComingSoonCard'
+ $icon=Desktop-Label $card ([string][char]$glyph) 22 22 46 46 18
+ Set-DesktopIconTile $icon 24
+ $badge=Desktop-Label $card 'Bientôt' 86 24 96 26 10 $true
+ $badge.Name='ComingSoonBadge';$badge.TextAlign='MiddleCenter'
+ $badge.BackColor=[Drawing.Color]::FromArgb(230,240,253);$badge.ForeColor=$script:desktopColors.Blue
+ $null=Desktop-Label $card $headline 86 60 700 30 13 $true
+ $d=Desktop-Label $card $detail 86 96 700 56 10
+ $d.ForeColor=$script:desktopColors.Muted
+ $n=Desktop-Label $card 'Disponibles dès maintenant : Identité, Coffre-fort, Protection et Paramètres.' 86 156 700 26 10
+ $n.ForeColor=$script:desktopColors.Muted
+}
+function Get-DesktopControlsDeep($parent){
+ foreach($c in $parent.Controls){$c;if($c.Controls.Count -gt 0){Get-DesktopControlsDeep $c}}
+}
+function Test-DesktopComingSoonPages {
+ foreach($page in @('Messagerie','Paiements')){
+  Show-DesktopPage $page
+  $all=@(Get-DesktopControlsDeep $script:desktopBody)
+  if(@($all|Where-Object {$_ -is [Windows.Forms.ButtonBase] -or $_ -is [Windows.Forms.TextBoxBase] -or $_ -is [Windows.Forms.ComboBox] -or $_ -is [Windows.Forms.ListView]}).Count -ne 0){throw ('Interactive control on coming-soon page: '+$page)}
+  if(@($all|Where-Object {$_.Name -ceq 'ComingSoonBadge' -and $_.Text -ceq 'Bientôt'}).Count -ne 1){throw ('Missing Bientôt badge: '+$page)}
+  $text=($all|ForEach-Object {[string]$_.Text}) -join ' '
+  if($text -match 'fictif|fictive|démonstration|simulation|Simuler|unités|témoins disponibles|Boîte de réception|Solde du portefeuille|inviolable|certifié|breveté'){throw ('Fictitious content on coming-soon page: '+$page)}
+ }
+ Show-DesktopPage 'Accueil'
+ foreach($card in @($script:desktopBody.Controls|Where-Object {$_.Name -ceq 'HomeServiceCard'})){
+  $t=($card.Controls|ForEach-Object {[string]$_.Text}) -join ' '
+  if($t -match 'Messagerie|Paiements' -and $t -notmatch 'Bientôt'){throw 'Home card not marked Bientôt'}
+  if($t -match 'Simulation|fictif'){throw 'Fictitious content on home card'}
+ }
+}
+function Test-DesktopProductTexts {
+ # Critère 8 : aucune mention « laboratoire / test » ni mot interdit sur les pages
+ # des fonctions 1 à 5 et dans le cadre de la fenêtre (en-tête, pied, barre latérale).
+ $banned='laboratoire|\bde\s+test\b|inviolable|certifié|breveté'
+ $shell=(@($script:desktopState,$script:desktopFooter,$script:desktopAlpha)|ForEach-Object {[string]$_.Text}) -join ' '
+ if($shell -match $banned){throw ('Lab wording in window frame: '+$Matches[0])}
+ foreach($page in @('Accueil','Identité','Coffre-fort','Protection','Paramètres')){
+  Show-DesktopPage $page
+  $text=(@(Get-DesktopControlsDeep $script:desktopBody)|ForEach-Object {[string]$_.Text}) -join ' '
+  if($text -match $banned){throw ('Lab wording on page '+$page+': '+$Matches[0])}
+ }
+}
+function Test-DesktopHomeGrid {
+ # Critère 7 (maquette) : Accueil en grille 3 x 2 de cartes de service de même taille,
+ # une seule action par carte vers une page existante, sixième carte = état de l'espace.
+ Show-DesktopPage 'Accueil'
+ $cards=@($script:desktopBody.Controls|Where-Object {$_.Name -ceq 'HomeServiceCard'}|Sort-Object Top,Left)
+ if($cards.Count -ne 6){throw ('Home must show 6 service cards, found '+$cards.Count)}
+ $near={param($values) $groups=@();foreach($v in ($values|Sort-Object)){if($groups.Count -eq 0 -or ($v-$groups[-1]) -gt 3){$groups+=$v}};$groups}
+ if(@(& $near @($cards|ForEach-Object {$_.Left})).Count -ne 3 -or @(& $near @($cards|ForEach-Object {$_.Top})).Count -ne 2){throw 'Home cards not in a 3 x 2 grid'}
+ foreach($c in $cards){if([Math]::Abs($c.Width-$cards[0].Width) -gt 3 -or [Math]::Abs($c.Height-$cards[0].Height) -gt 3){throw 'Home cards differ in size'}}
+ foreach($c in $cards){
+  $actions=@($c.Controls|Where-Object {$_ -is [Windows.Forms.ButtonBase]})
+  if($actions.Count -ne 1 -or ([string]$actions[0].Tag) -notin $script:desktopPages){throw 'Home card action missing or not linked to a page'}
+ }
+ $last=$cards[5];$t=($last.Controls|ForEach-Object {[string]$_.Text}) -join ' '
+ if($t -notmatch "État de l'espace" -or ([string]@($last.Controls|Where-Object {$_ -is [Windows.Forms.ButtonBase]})[0].Tag) -cne 'Protection'){throw 'Sixth home card is not the space status card'}
+}
+function Test-DesktopKeyboardReach {
+ # Critère 7 (« navigation au clavier, actions atteignables ») : sur chaque page,
+ # la touche Tab atteint chaque bouton visible et actif de la page et de la barre latérale.
+ # On ne fait que déplacer le focus : aucune action n'est déclenchée.
+ foreach($page in $script:desktopPages){
+  Show-DesktopPage $page
+  [Windows.Forms.Application]::DoEvents()
+  $expected=@(@(Get-DesktopControlsDeep $script:desktopBody)+@($script:desktopNav)|Where-Object {$_ -is [Windows.Forms.ButtonBase] -and $_.Visible -and $_.Enabled})
+  foreach($b in $expected){if(-not $b.TabStop){throw ('Button out of Tab order: '+$page+' / '+$b.Text)}}
+  $start=@($script:desktopNav|Where-Object {$_.Tag -eq $page})[0]
+  $form.ActiveControl=$start
+  if($form.ActiveControl -ne $start){throw ('Sidebar button cannot take focus: '+$page)}
+  $seen=New-Object 'System.Collections.Generic.HashSet[object]'
+  for($i=0;$i -lt 400;$i++){
+   $null=$seen.Add($form.ActiveControl)
+   $null=$form.SelectNextControl($form.ActiveControl,$true,$true,$true,$true)
+   if($form.ActiveControl -eq $start){break}
+  }
+  foreach($b in $expected){if(-not $seen.Contains($b)){throw ('Button unreachable with Tab: '+$page+' / '+$b.Text)}}
+ }
+ Show-DesktopPage 'Accueil'
+}
+function Test-DesktopTextFit([string]$page,[string]$size){
+ # Critère 7 (« troncature du texte ») : sur la fenêtre affichée, chaque libellé et chaque
+ # bouton visible de la page, de l'en-tête et de la barre latérale doit tenir en entier
+ # dans sa zone (mesure GDI réelle, retour à la ligne compris). Aucun texte n'est modifié.
+ $flags=[Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::TextBoxControl
+ $all=@(@(Get-DesktopControlsDeep $script:desktopBody)+@(Get-DesktopControlsDeep $script:desktopHeader)+@(Get-DesktopControlsDeep $script:desktopSidebar))
+ foreach($c in $all){
+  if(-not $c.Visible -or [string]::IsNullOrWhiteSpace([string]$c.Text)){continue}
+  if(-not ($c -is [Windows.Forms.Label] -or $c -is [Windows.Forms.ButtonBase])){continue}
+  if($c -is [Windows.Forms.Label] -and $c.AutoSize){continue}
+  $inner=if($c -is [Windows.Forms.ButtonBase]){8}else{$c.Padding.Horizontal}
+  if($c -is [Windows.Forms.CheckBox] -or $c -is [Windows.Forms.RadioButton]){$inner+=20}
+  $width=[Math]::Max(1,$c.ClientSize.Width-$inner)
+  $height=$c.ClientSize.Height-$(if($c -is [Windows.Forms.ButtonBase]){4}else{$c.Padding.Vertical})
+  $need=[Windows.Forms.TextRenderer]::MeasureText([string]$c.Text,$c.Font,(New-Object Drawing.Size($width,[int]::MaxValue)),$flags)
+  # Icon tiles hold a single centred glyph: MeasureText adds side padding, so only their height is checked.
+  $graphic=($c.AccessibleRole -eq [Windows.Forms.AccessibleRole]::Graphic)
+  if($need.Height -gt ($height+1) -or (-not $graphic -and $need.Width -gt ($width+1))){
+   $script:desktopTextFitFailures.Add(('{0} @ {1} : « {2} » demande {3}x{4}, zone {5}x{6}' -f $page,$size,[string]$c.Text,$need.Width,$need.Height,$width,$height))
+  }
+ }
 }
 function Show-DesktopPage([string]$name){
  if($name -notin $script:desktopPages){throw 'Page inconnue'}
@@ -1455,7 +1772,7 @@ function Show-DesktopPage([string]$name){
   'Accueil' {
    $hero=New-Object Windows.Forms.Panel
    $hello=Desktop-Label $body 'Bienvenue dans Quantic Sillage' 0 0 812 36 18 $true
-   $subtitle=Desktop-Label $body 'Votre espace numérique unifié · Édition de laboratoire.' 0 39 812 24 10
+   $subtitle=Desktop-Label $body 'Votre espace numérique unifié, en local sur ce PC.' 0 39 812 24 10
    $subtitle.ForeColor=$script:desktopColors.Muted
    $hero.BackColor=[Drawing.Color]::FromArgb(14,43,76);Set-DesktopRoundedCard $hero;$hero.SetBounds(0,75,812,154);$body.Controls.Add($hero)
    $hero.Add_Paint({param($sender,$e)
@@ -1474,15 +1791,15 @@ function Show-DesktopPage([string]$name){
    $detail=Desktop-Label $hero 'dans un espace numérique sous votre contrôle.' 31 94 440 42 10.5
    $detail.BackColor=[Drawing.Color]::Transparent;$detail.ForeColor=[Drawing.Color]::FromArgb(212,226,241)
    Desktop-HomeCard $body 'Identité' 'Votre identité numérique locale.' 'Mon identité' 'Identité' 0xE77B 0 245
-   Desktop-HomeCard $body 'Messagerie' 'Vos échanges et vos contacts.' 'Mes messages' 'Messagerie' 0xE715 276 245
-   Desktop-HomeCard $body 'Paiements' 'Simulation sans argent réel.' 'Mes paiements' 'Paiements' 0xE8C7 552 245
-   Desktop-HomeCard $body 'Coffre-fort' 'Vos documents chiffrés de test.' 'Mon coffre' 'Coffre-fort' 0xE72E 0 399
+   Desktop-HomeCard $body 'Messagerie' 'Bientôt · pas encore disponible.' 'En savoir plus' 'Messagerie' 0xE715 276 245
+   Desktop-HomeCard $body 'Paiements' 'Bientôt · pas encore disponible.' 'En savoir plus' 'Paiements' 0xE8C7 552 245
+   Desktop-HomeCard $body 'Coffre-fort' 'Vos documents chiffrés, sur cet ordinateur.' 'Mon coffre' 'Coffre-fort' 0xE72E 0 399
    Desktop-HomeCard $body 'Protection' 'Surveillance des sauvegardes.' 'Ma protection' 'Protection' 0xEA18 276 399
    Desktop-HomeCard $body 'État de l''espace' 'Consulter les signaux locaux.' 'Voir la protection' 'Protection' 0xE9D9 552 399
   }
   'Identité' {
    $null=Desktop-Label $body 'Identité numérique' 0 0 810 36 19 $true
-   $lead=Desktop-Label $body 'Créez ou vérifiez votre identité de laboratoire.' 0 40 810 30 10
+   $lead=Desktop-Label $body 'Créez votre Quantic ID local ou ouvrez votre espace.' 0 40 810 30 10
    $lead.ForeColor=$script:desktopColors.Muted
    $idCard=New-Object Windows.Forms.Panel
    $idCard.BackColor=[Drawing.Color]::FromArgb(224,237,252);Set-DesktopRoundedCard $idCard
@@ -1506,7 +1823,7 @@ function Show-DesktopPage([string]$name){
    Set-DesktopIconTile $mark 48
    $mark.BackColor=[Drawing.Color]::FromArgb(214,230,248)
    $null=Desktop-Label $idCard 'Quantic Sillage' 24 19 446 26 14 $true
-   $null=Desktop-Label $idCard 'IDENTITÉ NUMÉRIQUE DE LABORATOIRE' 24 49 446 25 9
+   $null=Desktop-Label $idCard 'IDENTITÉ NUMÉRIQUE LOCALE' 24 49 446 25 9
    $null=Desktop-Label $idCard 'Mon identité locale' 130 87 342 31 16 $true
    $address=if($script:desktopActiveAddress){$script:desktopActiveAddress}else{'Aucune identité locale ouverte.'}
    $script:desktopIdentityAddress=Desktop-Label $idCard $address 130 125 342 65 10
@@ -1516,114 +1833,26 @@ function Show-DesktopPage([string]$name){
    $script:desktopIdentityStatus.ForeColor=$script:desktopColors.Muted
    foreach($control in $idCard.Controls){if($control -is [Windows.Forms.Label] -and $control -ne $mark){$control.BackColor=[Drawing.Color]::Transparent}}
    Desktop-IdentityAction $body 'Ouvrir mon espace' 'Accéder au coffre local' 0xE72E 'session-open' 88
-   Desktop-IdentityAction $body 'Créer une identité' 'Créer un coffre de test' 0xE77B 'create' 152
+   Desktop-IdentityAction $body 'Créer une identité' 'Créer mon Quantic ID local' 0xE77B 'create' 152
    Desktop-IdentityAction $body 'Preuve de possession' 'Répondre au défi signé' 0xE8FB 'proof' 216
    Desktop-IdentityAction $body 'Inscription' 'Préparer une inscription' 0xE8A5 'enroll' 280
    $summary=Desktop-Section $body 0 362 812 110
    $null=Desktop-Label $summary 'Statut' 20 15 236 22 10 $true
    $script:desktopIdentitySummary=Desktop-Label $summary $(if($script:desktopActiveAddress){'Coffre ouvert'}else{'Non vérifié'}) 20 45 236 38 12 $true
    $null=Desktop-Label $summary 'Niveau de confiance' 284 15 238 22 10 $true
-   $null=Desktop-Label $summary 'Non certifié' 284 45 238 38 12
+   $null=Desktop-Label $summary 'Local uniquement' 284 45 238 38 12
    $null=Desktop-Label $summary 'Validité officielle' 548 15 245 22 10 $true
    $null=Desktop-Label $summary 'Non attribuée' 548 45 245 38 12
    foreach($x in @(267,531)){$sep=New-Object Windows.Forms.Panel;$sep.BackColor=$script:desktopColors.Border;$sep.SetBounds($x,17,1,76);$summary.Controls.Add($sep)}
   }
   'Messagerie' {
-   $null=Desktop-Label $body 'Messagerie sécurisée' 0 0 565 35 19 $true
-   $lead=Desktop-Label $body 'Communiquez avec vos contacts, depuis votre espace local.' 0 40 812 26 10
-   $lead.ForeColor=$script:desktopColors.Muted
-   $null=Desktop-Button $body '+ Nouveau message' 'compose' 584 0 228 35 $true
-   $nav=Desktop-Section $body 0 81 210 422
-   $null=Desktop-Label $nav 'Messagerie' 15 13 180 24 11 $true
-   $inbox=Desktop-Button $nav 'Boîte de réception' 'mail-list' 8 43 194 34 $false
-   $inbox.BackColor=[Drawing.Color]::FromArgb(230,240,253);$inbox.ForeColor=$script:desktopColors.Blue;$inbox.FlatAppearance.BorderSize=0
-   foreach($folder in @(@('Envoyés',84),@('Brouillons',121),@('Archives',158),@('Indésirables',195))){
-    $inactive=Desktop-Label $nav $folder[0] 20 $folder[1] 170 30 10
-    $inactive.ForeColor=$script:desktopColors.Muted;$inactive.Text=$folder[0]+' (inactif)';$inactive.AccessibleDescription='Dossier non raccordé dans cette édition';$inactive.Font=New-Object Drawing.Font('Segoe UI',11,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
-   }
-   $rule=New-Object Windows.Forms.Panel;$rule.BackColor=$script:desktopColors.Border;$rule.SetBounds(14,231,182,1);$nav.Controls.Add($rule)
-   $null=Desktop-Label $nav 'Contacts et accès' 15 244 180 24 11 $true
-   $null=Desktop-Button $nav 'Contacts' 'contacts' 9 276 192 32 $false
-   $null=Desktop-Button $nav 'Configurer' 'activation' 9 315 192 32 $false
-   $null=Desktop-Button $nav 'Préparer mes accès' 'credential' 9 354 192 32 $false
-   $mail=Desktop-Section $body 224 81 588 422
-   $null=Desktop-Label $mail 'Boîte de réception' 16 12 550 28 14 $true
-   $null=Desktop-Button $mail 'Actualiser mes reçus' 'mail-list' 16 49 271 32 $true
-   $null=Desktop-Button $mail 'Lire le message' 'mail-open' 301 49 271 32 $false
-   $script:desktopMailList=New-Object Windows.Forms.ListView
-   $script:desktopMailList.View='Details';$script:desktopMailList.FullRowSelect=$true;$script:desktopMailList.MultiSelect=$false
-   $script:desktopMailList.HeaderStyle='Nonclickable';$script:desktopMailList.BorderStyle='None';$script:desktopMailList.HideSelection=$false
-   $script:desktopMailList.Font=New-Object Drawing.Font('Segoe UI',13,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
-   $script:desktopMailList.ForeColor=$script:desktopColors.Ink
-   $script:desktopMailList.SetBounds(16,124,556,122);$mail.Controls.Add($script:desktopMailList)
-   $null=$script:desktopMailList.Columns.Add('Objet',400);$null=$script:desktopMailList.Columns.Add('État local',140)
-   $script:desktopMailList.Add_DoubleClick({Start-DesktopReceipt 'open'})
-   $script:desktopMailEmpty=Desktop-Label $mail 'Actualisez vos reçus locaux pour les consulter.' 16 90 556 28 10
-   $script:desktopMailEmpty.TextAlign='MiddleLeft';$script:desktopMailEmpty.BackColor=[Drawing.Color]::FromArgb(238,245,253)
-   $script:desktopMailEmpty.ForeColor=$script:desktopColors.Muted
-   $script:desktopMailEmpty.Padding=New-Object Windows.Forms.Padding(9,0,9,0)
-   Set-DesktopButtonRegion $script:desktopMailEmpty
-   $script:desktopMailEmpty.Add_SizeChanged({param($sender,$e) Set-DesktopButtonRegion $sender})
-   $script:desktopMailEmpty.BringToFront()
-   $script:desktopMailIDs=@()
-   $divider=New-Object Windows.Forms.Panel;$divider.BackColor=$script:desktopColors.Border;$divider.SetBounds(16,253,556,1);$mail.Controls.Add($divider)
-   $null=Desktop-Label $mail 'Aperçu du message' 16 260 556 22 10 $true
-   $script:desktopMailBody=New-Object Windows.Forms.TextBox
-   $script:desktopMailBody.Multiline=$true;$script:desktopMailBody.ReadOnly=$true;$script:desktopMailBody.BorderStyle='None'
-   $script:desktopMailBody.ScrollBars='Vertical';$script:desktopMailBody.BackColor=$script:desktopColors.White
-   $script:desktopMailBody.Font=New-Object Drawing.Font('Segoe UI',13,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
-   $preview=New-Object Windows.Forms.Panel
-   $preview.BackColor=[Drawing.Color]::FromArgb(243,247,252)
-   Set-DesktopRoundedCard $preview
-   $preview.SetBounds(16,285,556,89);$mail.Controls.Add($preview)
-   $script:desktopMailBody.BackColor=$preview.BackColor
-   $script:desktopMailBody.SetBounds(10,9,536,71);$preview.Controls.Add($script:desktopMailBody)
-   $script:desktopMailStatus=Desktop-Label $mail 'Reçus locaux uniquement · aucune preuve de livraison distante.' 16 383 556 30 9
-   $script:desktopMailStatus.ForeColor=$script:desktopColors.Muted
+   Desktop-ComingSoon $body 'Messagerie sécurisée' 0xE715 'La messagerie n''est pas encore disponible dans cette version.' ('Elle dépend de relais réseau qui doivent d''abord être audités. Aucun message n''est envoyé ni reçu depuis cette page, et aucun contenu n''y est affiché.')
   }
   'Paiements' {
-   $lead=Desktop-Label $body 'Payer et recevoir · simulation de laboratoire sans argent réel.' 0 0 812 30 10
-   $lead.ForeColor=$script:desktopColors.Muted
-   $wallet=Desktop-Section $body 0 44 396 236
-   $wallet.BackColor=[Drawing.Color]::FromArgb(241,247,254)
-   $wallet.Add_Paint({param($sender,$e)
-    if($sender.Width -lt 20 -or $sender.Height -lt 20){return}
-    $r=New-Object Drawing.Rectangle(0,0,$sender.Width,$sender.Height)
-    $g=New-Object Drawing.Drawing2D.LinearGradientBrush($r,[Drawing.Color]::FromArgb(249,252,255),[Drawing.Color]::FromArgb(219,234,251),45)
-    $pen=New-Object Drawing.Pen([Drawing.Color]::FromArgb(185,209,238))
-    try{$e.Graphics.FillRectangle($g,$r);$e.Graphics.DrawLine($pen,18,139,($sender.Width-18),139)}finally{$pen.Dispose();$g.Dispose()}
-   })
-   $null=Desktop-Label $wallet 'Solde du portefeuille' 18 16 358 27 12 $true
-   $null=Desktop-Label $wallet 'Non disponible' 18 50 358 43 23 $true
-   $d=Desktop-Label $wallet 'Aucun compte financier actif' 18 100 358 28 10
-   $d.ForeColor=$script:desktopColors.Muted
-   $null=Desktop-Label $wallet 'SIMULATION LOCALE' 18 151 358 25 10 $true
-   $null=Desktop-Label $wallet '100 unités fictives au début de chaque essai.' 18 181 358 39 10
-   foreach($control in $wallet.Controls){if($control -is [Windows.Forms.Label]){$control.BackColor=[Drawing.Color]::Transparent}}
-   $panel=Desktop-Section $body 412 44 400 236
-   $null=Desktop-Label $panel 'Effectuer un paiement fictif' 18 12 364 28 14 $true
-   $null=Desktop-Label $panel 'Destinataire' 18 44 364 20 9
-   $script:desktopPayee=New-Object Windows.Forms.ComboBox
-   $script:desktopPayee.FlatStyle='Flat';$script:desktopPayee.Font=$form.Font;$script:desktopPayee.DropDownStyle='DropDownList';$script:desktopPayee.SetBounds(18,66,364,28)
-   $null=$script:desktopPayee.Items.Add('Particulier de démonstration');$null=$script:desktopPayee.Items.Add('Commerce de démonstration')
-   $script:desktopPayee.SelectedIndex=0;$panel.Controls.Add($script:desktopPayee)
-   $null=Desktop-Label $panel 'Montant fictif' 18 103 174 22 9
-   $script:desktopPayAmount=New-Object Windows.Forms.TextBox
-   $script:desktopPayAmount.BorderStyle='FixedSingle';$script:desktopPayAmount.Font=$form.Font;$script:desktopPayAmount.SetBounds(18,127,174,28);$script:desktopPayAmount.MaxLength=6;$panel.Controls.Add($script:desktopPayAmount)
-   $null=Desktop-Label $panel 'Témoins disponibles' 206 103 176 22 9
-   $script:desktopPayWitnesses=New-Object Windows.Forms.ComboBox
-   $script:desktopPayWitnesses.FlatStyle='Flat';$script:desktopPayWitnesses.Font=$form.Font;$script:desktopPayWitnesses.DropDownStyle='DropDownList';$script:desktopPayWitnesses.SetBounds(206,127,176,28)
-   foreach($n in @('2 sur 4','3 sur 4','4 sur 4')){$null=$script:desktopPayWitnesses.Items.Add($n)}
-   $script:desktopPayWitnesses.SelectedIndex=2;$panel.Controls.Add($script:desktopPayWitnesses)
-   $script:desktopPayButton=Desktop-Button $panel 'Simuler le paiement' 'pay-demo' 18 178 364 38 $true
-   $null=Desktop-Label $body 'Historique des simulations' 0 299 812 32 15 $true
-   $history=Desktop-Section $body 0 339 812 144
-   $null=Desktop-Label $history 'Résultat du dernier essai' 18 13 776 25 11 $true
-   $script:desktopPayResult=Desktop-Label $history 'Aucune simulation effectuée dans cette page. Aucun historique bancaire réel.' 18 47 776 81 11
-   $script:desktopPayResult.ForeColor=$script:desktopColors.Muted
+   Desktop-ComingSoon $body 'Paiements' 0xE8C7 'Les paiements ne sont pas encore disponibles dans cette version.' ('Ils dépendent de témoins réseau qui doivent d''abord être audités. Aucun paiement, réel ou simulé, n''est proposé depuis cette page, et aucun solde n''y est affiché.')
   }
   'Coffre-fort' {
-   $lead=Desktop-Label $body 'Vos documents de test, chiffrés et sous votre contrôle.' 0 0 812 30 10
+   $lead=Desktop-Label $body 'Vos documents chiffrés, gardés sur cet ordinateur.' 0 0 812 30 10
    $lead.ForeColor=$script:desktopColors.Muted
    $storage=Desktop-Section $body 0 44 812 135
    $script:desktopStorageRing=New-Object Windows.Forms.Panel
@@ -1666,8 +1895,9 @@ function Show-DesktopPage([string]$name){
    $script:desktopDocumentEmpty.Add_SizeChanged({param($sender,$e) Set-DesktopButtonRegion $sender})
    $script:desktopDocumentEmpty.BringToFront()
    $script:desktopDocumentIDs=@()
-   $null=Desktop-Button $panel 'Actualiser' 'doc-list' 18 180 370 35 $false
-   $null=Desktop-Button $panel 'Récupérer la copie' 'doc-export' 404 180 390 35 $false
+   $null=Desktop-Button $panel 'Actualiser' 'doc-list' 18 180 244 35 $false
+   $null=Desktop-Button $panel 'Récupérer la copie' 'doc-export' 274 180 254 35 $false
+   $null=Desktop-Button $panel 'Supprimer' 'doc-delete' 540 180 254 35 $false
    $script:desktopDocumentStatus=Desktop-Label $panel 'Coffre fermé. Ouvrez votre espace pour consulter les documents.' 18 224 776 32 9
   }
   'Protection' {
@@ -1677,12 +1907,12 @@ function Show-DesktopPage([string]$name){
    $shield=Desktop-Label $panel ([string][char]0xEA18) 18 24 66 66 17
    Set-DesktopIconTile $shield 34
    $null=Desktop-Label $panel 'État des sauvegardes' 100 11 692 23 10 $true
-   $script:desktopProtectionTitle=Desktop-Label $panel 'État indéterminé' 100 38 692 30 16 $true
+   $script:desktopProtectionTitle=Desktop-Label $panel 'Vérification indisponible' 100 38 692 30 16 $true
    $script:desktopProtectionDetail=Desktop-Label $panel '' 100 73 692 33 10
    $script:desktopProtectionTime=Desktop-Label $panel '' 100 108 500 23 9
    $null=Desktop-Button $panel 'Actualiser' 'refresh-protection' 622 103 170 27 $false
-   Desktop-SettingRow $body 'Sécurité de l''appareil' 'Diagnostic antivirus complet non disponible.' 0xE83D 182
-   Desktop-SettingRow $body 'Confidentialité' 'Coffre documentaire local chiffré · édition de test.' 0xE72E 256 'Mon coffre' 'Coffre-fort'
+   Desktop-SettingRow $body 'Sécurité de l''appareil' 'Diagnostic antivirus complet indisponible dans le Hub.' 0xE83D 182
+   Desktop-SettingRow $body 'Confidentialité' 'Coffre documentaire local chiffré.' 0xE72E 256 'Mon coffre' 'Coffre-fort'
    Desktop-SettingRow $body 'Conformité européenne' 'Aucune certification officielle à ce stade.' 0xEA18 330
    Desktop-SettingRow $body 'Protection des accès' 'Ouverture temporaire du coffre local par deux secrets.' 0xE72E 404 'Verrouiller' 'session-lock'
    $null=Desktop-Button $body 'Activer Sentinel' 'sentinel-enable' 0 482 396 34 $true
@@ -1693,11 +1923,12 @@ function Show-DesktopPage([string]$name){
    $lead=Desktop-Label $body 'Gérez votre espace local et vos préférences.' 0 0 812 36 10
    $lead.ForeColor=$script:desktopColors.Muted
    Desktop-SettingRow $body 'Mon compte' 'Identité locale et accès à votre espace privé.' 0xE77B 55 'Mon identité' 'Identité'
-   Desktop-SettingRow $body 'Apparence' $(if($script:desktopAppearanceSaved){'Ombres des cartes · préférence locale enregistrée.'}else{'Ombres des cartes · préférence de session uniquement.'}) 0xE713 133 $(if($script:desktopShadows){'Désactiver'}else{'Activer'}) 'appearance-shadows'
-   Desktop-SettingRow $body 'Confidentialité' 'Verrouiller les documents et les reçus ouverts.' 0xE72E 211 'Verrouiller' 'session-lock'
-   Desktop-SettingRow $body 'Appareils' 'État de la protection locale · pas de registre distant.' 0xE7F4 289 'Protection' 'Protection'
-   Desktop-SettingRow $body 'À propos' 'Quantic Sillage Desktop · Alpha privée non certifiée.' 0xE946 367
-   Desktop-SettingRow $body 'Outils avancés' 'Diagnostics de laboratoire · terminal possible.' 0xE90F 445 'Diagnostics' 'advanced'
+   Desktop-SettingRow $body 'Apparence' $(if($script:desktopAppearanceSaved){'Ombres des cartes · préférence locale enregistrée.'}else{'Ombres des cartes · préférence de session uniquement.'}) 0xE713 141 $(if($script:desktopShadows){'Désactiver'}else{'Activer'}) 'appearance-shadows'
+   Desktop-SettingRow $body 'Confidentialité' 'Verrouiller les documents et les reçus ouverts.' 0xE72E 227 'Verrouiller' 'session-lock'
+   Desktop-SettingRow $body 'Appareils' 'État de la protection locale · pas de registre distant.' 0xE7F4 313 'Protection' 'Protection'
+   Desktop-BackupRow $body 399
+   Desktop-SettingRow $body 'À propos' (Get-DesktopAboutText (Get-DesktopHubVersion) $TrustedBinarySha256) 0xE946 485
+   Desktop-SettingRow $body 'Outils avancés' 'Diagnostics techniques · terminal possible.' 0xE90F 571 'Diagnostics' 'advanced'
   }
  }
  Save-DesktopPageBounds $script:desktopBody
@@ -1747,7 +1978,7 @@ function Initialize-Desktop {
  $logoView.BackColor=[Drawing.Color]::Transparent
  $sidebar.Controls.Add($logoView)
  $form.Add_Disposed(({$logoView.Image.Dispose()}).GetNewClosure())
- $brand=Desktop-Label $sidebar ('Quantic'+[Environment]::NewLine+'Sillage') 66 17 108 48 13 $true
+ $brand=Desktop-Label $sidebar ('Quantic'+[Environment]::NewLine+'Sillage') 66 16 108 51 13 $true
  $brand.ForeColor=[Drawing.Color]::White
  $brand.BackColor=[Drawing.Color]::Transparent
  $tagline=Desktop-Label $sidebar '' 20 70 148 20 9
@@ -1778,7 +2009,7 @@ function Initialize-Desktop {
  $script:desktopHeader=$header
  $header.Add_Paint({param($sender,$e) $pen=New-Object Drawing.Pen($script:desktopColors.Border);try{$e.Graphics.DrawLine($pen,0,($sender.Height-1),$sender.Width,($sender.Height-1))}finally{$pen.Dispose()}})
  $script:desktopTitle=Desktop-Label $header 'Accueil' 28 9 400 30 15 $true
- $state=Desktop-Label $header 'Espace local · Édition de test' 29 39 400 21 9
+ $state=Desktop-Label $header 'Espace local sur ce PC' 29 39 400 21 9
  $state.ForeColor=$script:desktopColors.Muted
  $script:desktopSessionLabel=Desktop-Label $header 'Espace privé fermé' 460 3 280 21 9
  $script:desktopSessionLabel.TextAlign='MiddleRight'
@@ -1794,7 +2025,7 @@ function Initialize-Desktop {
  # transport is connected to a remote correspondent.
  $workspace.Controls.Add($notice);$notice.Dock='None';$notice.Margin=New-Object Windows.Forms.Padding(0);$notice.Height=40
  $script:desktopFooter=$notice
- $notice.Text='Identités de test uniquement. Aucun compte réel ni migration.'
+ $notice.Text='Tout reste sur ce PC. Aucun compte en ligne, aucune migration.'
  $notice.ForeColor=$script:desktopColors.Muted;$notice.BackColor=$script:desktopColors.White
  $notice.Padding=New-Object Windows.Forms.Padding(28,9,12,0)
  $scroll=New-Object Windows.Forms.Panel
@@ -1893,7 +2124,9 @@ function Update-DesktopLayout {
 $module.SelectedIndex=0
 if ($SelfTest) {
  try {
-  if($actions.Count -ne 34 -or $script:shownActions[0].Id -ne 'ComposeDraft' -or $inputName.Visible -or $outputName.Visible -or $createIdentity.Text -notmatch 'identite de test' -or $openIdentity.Text -notmatch 'coffre de test' -or $contactGuide.Text -notmatch 'contact de test'){throw "Dashboard initialization failed"}
+  if($actions.Count -ne 34 -or $script:shownActions[0].Id -ne 'ComposeDraft' -or $inputName.Visible -or $outputName.Visible -or $createIdentity.Text -cne 'Creer mon Quantic ID' -or $openIdentity.Text -notmatch 'coffre de test' -or $contactGuide.Text -notmatch 'contact de test'){throw "Dashboard initialization failed"}
+  foreach($good in @('valentin','val.hern','v42',('a'*32))){if(-not (Test-QuanticPseudonym $good)){throw "Pseudonym refused: $good"}}
+  foreach($bad in @('','ab',('a'*33),'Valentin','val entin','-val','val-','va..l','va.-l','val~x','val@quantic','alpha','admin','test','support')){if(Test-QuanticPseudonym $bad){throw "Pseudonym accepted: $bad"}}
   $choice.SelectedIndex=1
   if(-not $inputName.Enabled -or -not $outputName.Enabled){throw "Advanced input fields missing"}
   $a=New-OperationArguments $actions[1] "C:\Quantic Lab\vault" "draft-test.json" "wire-test.json"
@@ -1910,6 +2143,8 @@ if ($SelfTest) {
   }
   $module.SelectedItem="QUANTIC MAIL"
   Test-DesktopSentinelReadOnly
+  Test-DesktopProtectionText
+  Test-DesktopVaultBackupText
   Initialize-Desktop
   foreach($page in $script:desktopPages){Show-DesktopPage $page;if($script:desktopTitle.Text -ne $page -or $script:desktopBody.Controls.Count -lt 2){throw "Desktop page incomplete: $page"}}
   if((Convert-DesktopShadowPreference 0) -or -not (Convert-DesktopShadowPreference 1) -or -not (Convert-DesktopShadowPreference '0') -or -not (Convert-DesktopShadowPreference $null)){throw 'Invalid cosmetic preference decoding'}
@@ -1922,13 +2157,9 @@ if ($SelfTest) {
   Invoke-DesktopAction 'appearance-shadows'
   if(-not $script:desktopShadows){throw 'Appearance toggle failed to restore shadows'}
   Show-DesktopPage "Accueil"
-  Show-DesktopPage 'Messagerie'
-  $null=$script:desktopMailList.Items.Add('synthetic test subject')
-  $script:desktopMailBody.Text='synthetic test body'
-  $script:desktopMailIDs=@('synthetic')
+  Test-DesktopComingSoonPages
+  Test-DesktopProductTexts
   Close-DesktopDocumentSession
-  if($script:desktopMailList.Items.Count -ne 0 -or $script:desktopMailBody.Text -ne '' -or $script:desktopMailIDs.Count -ne 0){throw 'Private receipt content remains after lock'}
-  if($script:desktopMailEmpty.Text -cne 'Historique verrouillé'){throw 'Receipt empty state not reset'}
   Show-DesktopPage 'Coffre-fort'
   $null=$script:desktopDocuments.Items.Add('synthetic test document')
   $script:desktopDocumentIDs=@('synthetic')
@@ -1962,6 +2193,9 @@ if ($SelfTest) {
     if($actualDpi -ne [int]$expectedDpi){throw ('Wrong effective Windows DPI: expected '+$expectedDpi+' measured '+$actualDpi)}
    }
    Write-Output ("Actual Windows window DPI: {0}; effective scale: {1:N0}% (not a multi-DPI proof)" -f $actualDpi,($actualDpi/96.0*100))
+   Test-DesktopHomeGrid
+   Test-DesktopKeyboardReach
+   $script:desktopTextFitFailures=New-Object 'System.Collections.Generic.List[string]'
    $captureEnabled=([bool]$env:QUANTIC_UI_TEST_CAPTURE -and [bool]$env:RUNNER_TEMP)
    $captureRecords=New-Object 'System.Collections.Generic.List[object]'
    $screen=[Windows.Forms.Screen]::FromHandle($form.Handle)
@@ -1988,6 +2222,7 @@ if ($SelfTest) {
      [Windows.Forms.Application]::DoEvents()
      Update-DesktopLayout
      Test-DesktopControlBounds $script:desktopBody $page
+     Test-DesktopTextFit $page ('{0}x{1}' -f $size[0],$size[1])
      if($expectedDpi -and [QuanticVisualDpi]::GetDpiForWindow($form.Handle) -ne [int]$expectedDpi){throw 'Effective Windows DPI changed during page test'}
      if($script:desktopLayout.Width -ne $form.ClientSize.Width -or $script:desktopLayout.Height -ne $form.ClientSize.Height){throw 'Root does not fill measured client area'}
      if($captureEnabled){
@@ -2004,6 +2239,12 @@ if ($SelfTest) {
     }
     Show-DesktopPage 'Accueil'
    }
+   if($script:desktopTextFitFailures.Count -gt 0){
+    $unique=@($script:desktopTextFitFailures|Select-Object -Unique)
+    foreach($line in ($unique|Select-Object -First 60)){Write-Output ('Texte tronqué : '+$line)}
+    throw ('Truncated text: '+$unique.Count+' case(s)')
+   }
+   Write-Output 'Text fit: every visible label and button fits at four window sizes on seven pages'
    $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
    $form.Size=New-Object Drawing.Size(([Math]::Min(1160,$area.Width)),([Math]::Min(810,$area.Height)))
    $form.PerformLayout();[Windows.Forms.Application]::DoEvents()
@@ -2046,6 +2287,27 @@ function Quote-AdvancedArg([string]$Value){
  return '"'+$Value+'"'
 }
 $form.Add_Shown({Start-ManagedCarrier})
+# HUB-V1 criterion 2: at the very first launch, when no local Quantic ID exists yet,
+# open the Identity page and start the guided creation (pseudonym, then native passphrase windows).
+# The marker lives outside every Alpha-* build folder, so an update never asks again.
+function Test-QuanticFirstRun {
+ $base=[Environment]::GetFolderPath('LocalApplicationData')
+ $marker=Join-Path $base 'QuanticSillage\hub-first-run.done'
+ if(Test-Path -LiteralPath $marker){return $false}
+ $items=@()
+ try{$items=@((Invoke-SyntheticHelper 'list' $base).identities)}catch{return $false}
+ try{
+  $null=New-Item -ItemType Directory -Force -Path (Split-Path $marker)
+  [IO.File]::WriteAllText($marker,(Get-Date).ToString('o'))
+ }catch{return $false}
+ return ($items.Count -eq 0)
+}
+$firstRunTimer=New-Object Windows.Forms.Timer;$firstRunTimer.Interval=400
+$firstRunTimer.Add_Tick({
+ $firstRunTimer.Stop()
+ if(Test-QuanticFirstRun){Show-DesktopPage 'Identité';Update-DesktopLayout;& $script:desktopCreateAction}
+})
+$form.Add_Shown({$firstRunTimer.Start()})
 $transportTimer=New-Object Windows.Forms.Timer;$transportTimer.Interval=1000
 $transportTimer.Add_Tick({if($script:managedCarrier -and $script:managedCarrier.HasExited){Stop-ManagedCarrier;$notice.Text='Transport arrete | aucun renvoi automatique.'}})
 $transportTimer.Start()
@@ -2074,4 +2336,4 @@ try{
   if($null -eq $child){throw 'Le laboratoire technique ne peut pas demarrer'}
   $child.Dispose()
  }
-}finally{Close-DesktopDocumentSession;$protectionTimer.Stop();$protectionTimer.Dispose();$transportTimer.Stop();$transportTimer.Dispose();Stop-ManagedCarrier;$form.Dispose()}
+}finally{Close-DesktopDocumentSession;$firstRunTimer.Dispose();$protectionTimer.Stop();$protectionTimer.Dispose();$transportTimer.Stop();$transportTimer.Dispose();Stop-ManagedCarrier;$form.Dispose()}
