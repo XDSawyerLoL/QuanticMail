@@ -248,7 +248,7 @@ test('Hub protection: every local check that cannot be read says "indisponible",
 test('Hub settings: encrypted vault backup and restore buttons call the native vault only, version and about are real (HUB-V1 criterion 5)',()=>{
  const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
  const page=ps.slice(ps.indexOf("  'Paramètres' {"),ps.indexOf('function Initialize-Desktop {'));
- assert.match(page,/Desktop-BackupRow \$body 367/);
+ assert.match(page,/Desktop-BackupRow \$body 399/);
  assert.match(page,/'À propos' \(Get-DesktopAboutText \(Get-DesktopHubVersion\) \$TrustedBinarySha256\)/);
  assert.doesNotMatch(page,/Alpha privée non certifiée/);
  const row=ps.slice(ps.indexOf('function Desktop-BackupRow('),ps.indexOf('function Test-DesktopVaultBackupText {'));
@@ -369,7 +369,9 @@ test('Every visible label and button text fits its area on the shown window (HUB
  assert.match(fit,/\[Windows\.Forms\.TextRenderer\]::MeasureText/);
  assert.match(fit,/WordBreak/);
  assert.match(fit,/desktopBody[\s\S]*desktopHeader[\s\S]*desktopSidebar/);
- assert.match(fit,/\$need\.Height -gt \(\$height\+1\) -or \$need\.Width -gt \(\$width\+1\)/);
+ assert.match(fit,/\$need\.Height -gt \(\$height\+1\) -or \(-not \$graphic -and \$need\.Width -gt \(\$width\+1\)\)/);
+ // Only single-glyph icon tiles skip the width check; their height is still checked.
+ assert.match(fit,/\$graphic=\(\$c\.AccessibleRole -eq \[Windows\.Forms\.AccessibleRole\]::Graphic\)/);
  // A measurement check only: it must never rewrite texts, fonts or sizes to pass.
  assert.doesNotMatch(fit,/\.Text\s*=|\.Font\s*=|SetBounds|\.Width\s*=|\.Height\s*=|PerformClick|Invoke-DesktopAction/);
  // Runs for every page at every requested size, and any truncation fails the self-test.

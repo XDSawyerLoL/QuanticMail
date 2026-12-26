@@ -949,7 +949,7 @@ function Desktop-HomeCard($parent,[string]$title,[string]$description,[string]$b
  $name=Desktop-Label $panel $title 68 15 180 39 12 $true
  $name.TextAlign='MiddleLeft'
  $name.Font=New-Object Drawing.Font('Segoe UI Semibold',16,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
- $desc=Desktop-Label $panel $description 17 64 226 36 10
+ $desc=Desktop-Label $panel $description 17 63 226 39 10
  $desc.ForeColor=$script:desktopColors.Muted
  $panel.Add_Paint({param($sender,$e)
   $pen=New-Object Drawing.Pen($script:desktopColors.Border)
@@ -1596,14 +1596,14 @@ function Start-DesktopVaultRestore {
  }
 }
 function Desktop-BackupRow($parent,[int]$y){
- $p=Desktop-Section $parent 0 $y 812 68
- $i=Desktop-Label $p ([string][char]0xE74E) 14 13 39 39 17
+ $p=Desktop-Section $parent 0 $y 812 76
+ $i=Desktop-Label $p ([string][char]0xE74E) 14 18 39 39 17
  Set-DesktopIconTile $i 22
- $null=Desktop-Label $p 'Sauvegarde du coffre' 66 9 360 25 12 $true
- $d=Desktop-Label $p 'Copie chiffrée par une phrase distincte · restauration dans un dossier neuf.' 66 35 360 27 10
+ $null=Desktop-Label $p 'Sauvegarde du coffre' 66 10 360 25 12 $true
+ $d=Desktop-Label $p 'Copie chiffrée par une phrase distincte · restauration dans un dossier neuf.' 66 36 360 38 10
  $d.ForeColor=$script:desktopColors.Muted
  foreach($b in @(@('Sauvegarder','vault-backup',440),@('Restaurer','vault-restore',620))){
-  $btn=Desktop-Button $p ($b[0]+'  '+[char]0x203A) $b[1] $b[2] 17 174 34 $false;$btn.FlatAppearance.BorderSize=0;$btn.ForeColor=$script:desktopColors.Blue
+  $btn=Desktop-Button $p ($b[0]+'  '+[char]0x203A) $b[1] $b[2] 21 174 34 $false;$btn.FlatAppearance.BorderSize=0;$btn.ForeColor=$script:desktopColors.Blue
  }
 }
 function Test-DesktopVaultBackupText {
@@ -1625,14 +1625,14 @@ function Desktop-Section($parent,[int]$x,[int]$y,[int]$w,[int]$h){
  return $p
 }
 function Desktop-SettingRow($parent,[string]$title,[string]$detail,[int]$glyph,[int]$y,[string]$action='',[string]$tag=''){
- $p=Desktop-Section $parent 0 $y 812 68
- $i=Desktop-Label $p ([string][char]$glyph) 14 13 39 39 17
+ $p=Desktop-Section $parent 0 $y 812 76
+ $i=Desktop-Label $p ([string][char]$glyph) 14 18 39 39 17
  Set-DesktopIconTile $i 22
- $null=Desktop-Label $p $title 66 9 515 25 12 $true
- $d=Desktop-Label $p $detail 66 35 515 27 10
+ $null=Desktop-Label $p $title 66 10 515 25 12 $true
+ $d=Desktop-Label $p $detail 66 36 515 38 10
  $d.ForeColor=$script:desktopColors.Muted
  if($tag -ceq 'appearance-shadows'){$d.Name='AppearancePersistence'}
- if($action){$b=Desktop-Button $p ($action+'  '+[char]0x203A) $tag 608 17 186 34 $false;$b.FlatAppearance.BorderSize=0;$b.ForeColor=$script:desktopColors.Blue}
+ if($action){$b=Desktop-Button $p ($action+'  '+[char]0x203A) $tag 608 21 186 34 $false;$b.FlatAppearance.BorderSize=0;$b.ForeColor=$script:desktopColors.Blue}
 }
 
 function Desktop-IdentityAction($parent,[string]$title,[string]$detail,[int]$glyph,[string]$tag,[int]$y){
@@ -1747,7 +1747,9 @@ function Test-DesktopTextFit([string]$page,[string]$size){
   $width=[Math]::Max(1,$c.ClientSize.Width-$inner)
   $height=$c.ClientSize.Height-$(if($c -is [Windows.Forms.ButtonBase]){4}else{$c.Padding.Vertical})
   $need=[Windows.Forms.TextRenderer]::MeasureText([string]$c.Text,$c.Font,(New-Object Drawing.Size($width,[int]::MaxValue)),$flags)
-  if($need.Height -gt ($height+1) -or $need.Width -gt ($width+1)){
+  # Icon tiles hold a single centred glyph: MeasureText adds side padding, so only their height is checked.
+  $graphic=($c.AccessibleRole -eq [Windows.Forms.AccessibleRole]::Graphic)
+  if($need.Height -gt ($height+1) -or (-not $graphic -and $need.Width -gt ($width+1))){
    $script:desktopTextFitFailures.Add(('{0} @ {1} : « {2} » demande {3}x{4}, zone {5}x{6}' -f $page,$size,[string]$c.Text,$need.Width,$need.Height,$width,$height))
   }
  }
@@ -1921,12 +1923,12 @@ function Show-DesktopPage([string]$name){
    $lead=Desktop-Label $body 'Gérez votre espace local et vos préférences.' 0 0 812 36 10
    $lead.ForeColor=$script:desktopColors.Muted
    Desktop-SettingRow $body 'Mon compte' 'Identité locale et accès à votre espace privé.' 0xE77B 55 'Mon identité' 'Identité'
-   Desktop-SettingRow $body 'Apparence' $(if($script:desktopAppearanceSaved){'Ombres des cartes · préférence locale enregistrée.'}else{'Ombres des cartes · préférence de session uniquement.'}) 0xE713 133 $(if($script:desktopShadows){'Désactiver'}else{'Activer'}) 'appearance-shadows'
-   Desktop-SettingRow $body 'Confidentialité' 'Verrouiller les documents et les reçus ouverts.' 0xE72E 211 'Verrouiller' 'session-lock'
-   Desktop-SettingRow $body 'Appareils' 'État de la protection locale · pas de registre distant.' 0xE7F4 289 'Protection' 'Protection'
-   Desktop-BackupRow $body 367
-   Desktop-SettingRow $body 'À propos' (Get-DesktopAboutText (Get-DesktopHubVersion) $TrustedBinarySha256) 0xE946 445
-   Desktop-SettingRow $body 'Outils avancés' 'Diagnostics techniques · terminal possible.' 0xE90F 523 'Diagnostics' 'advanced'
+   Desktop-SettingRow $body 'Apparence' $(if($script:desktopAppearanceSaved){'Ombres des cartes · préférence locale enregistrée.'}else{'Ombres des cartes · préférence de session uniquement.'}) 0xE713 141 $(if($script:desktopShadows){'Désactiver'}else{'Activer'}) 'appearance-shadows'
+   Desktop-SettingRow $body 'Confidentialité' 'Verrouiller les documents et les reçus ouverts.' 0xE72E 227 'Verrouiller' 'session-lock'
+   Desktop-SettingRow $body 'Appareils' 'État de la protection locale · pas de registre distant.' 0xE7F4 313 'Protection' 'Protection'
+   Desktop-BackupRow $body 399
+   Desktop-SettingRow $body 'À propos' (Get-DesktopAboutText (Get-DesktopHubVersion) $TrustedBinarySha256) 0xE946 485
+   Desktop-SettingRow $body 'Outils avancés' 'Diagnostics techniques · terminal possible.' 0xE90F 571 'Diagnostics' 'advanced'
   }
  }
  Save-DesktopPageBounds $script:desktopBody
@@ -1976,7 +1978,7 @@ function Initialize-Desktop {
  $logoView.BackColor=[Drawing.Color]::Transparent
  $sidebar.Controls.Add($logoView)
  $form.Add_Disposed(({$logoView.Image.Dispose()}).GetNewClosure())
- $brand=Desktop-Label $sidebar ('Quantic'+[Environment]::NewLine+'Sillage') 66 17 108 48 13 $true
+ $brand=Desktop-Label $sidebar ('Quantic'+[Environment]::NewLine+'Sillage') 66 16 108 51 13 $true
  $brand.ForeColor=[Drawing.Color]::White
  $brand.BackColor=[Drawing.Color]::Transparent
  $tagline=Desktop-Label $sidebar '' 20 70 148 20 9
