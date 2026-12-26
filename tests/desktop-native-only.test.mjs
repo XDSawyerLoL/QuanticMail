@@ -360,3 +360,20 @@ test('Hub home is a 3 x 2 service grid and every page action is reachable with T
  const shown=ps.slice(ps.indexOf('  $form.Show()\n  try{'),ps.indexOf('   $captureEnabled='));
  assert.match(shown,/Test-DesktopHomeGrid\n\s+Test-DesktopKeyboardReach/);
 });
+
+test('Every visible label and button text fits its area on the shown window (HUB-V1 criterion 7)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const fit=ps.slice(ps.indexOf('function Test-DesktopTextFit('),ps.indexOf('function Show-DesktopPage('));
+ assert.ok(fit.length>100,'Test-DesktopTextFit missing');
+ // Real GDI measurement with word wrapping, on page, header and sidebar controls.
+ assert.match(fit,/\[Windows\.Forms\.TextRenderer\]::MeasureText/);
+ assert.match(fit,/WordBreak/);
+ assert.match(fit,/desktopBody[\s\S]*desktopHeader[\s\S]*desktopSidebar/);
+ assert.match(fit,/\$need\.Height -gt \(\$height\+1\) -or \$need\.Width -gt \(\$width\+1\)/);
+ // A measurement check only: it must never rewrite texts, fonts or sizes to pass.
+ assert.doesNotMatch(fit,/\.Text\s*=|\.Font\s*=|SetBounds|\.Width\s*=|\.Height\s*=|PerformClick|Invoke-DesktopAction/);
+ // Runs for every page at every requested size, and any truncation fails the self-test.
+ const loop=ps.slice(ps.indexOf('   foreach($size in @(@(1160,810)'),ps.indexOf('   $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea'));
+ assert.match(loop,/Test-DesktopControlBounds \$script:desktopBody \$page\n\s+Test-DesktopTextFit \$page/);
+ assert.match(loop,/throw \('Truncated text: '/);
+});

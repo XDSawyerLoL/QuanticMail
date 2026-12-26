@@ -1732,6 +1732,26 @@ function Test-DesktopKeyboardReach {
  }
  Show-DesktopPage 'Accueil'
 }
+function Test-DesktopTextFit([string]$page,[string]$size){
+ # Critère 7 (« troncature du texte ») : sur la fenêtre affichée, chaque libellé et chaque
+ # bouton visible de la page, de l'en-tête et de la barre latérale doit tenir en entier
+ # dans sa zone (mesure GDI réelle, retour à la ligne compris). Aucun texte n'est modifié.
+ $flags=[Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::TextBoxControl
+ $all=@(@(Get-DesktopControlsDeep $script:desktopBody)+@(Get-DesktopControlsDeep $script:desktopHeader)+@(Get-DesktopControlsDeep $script:desktopSidebar))
+ foreach($c in $all){
+  if(-not $c.Visible -or [string]::IsNullOrWhiteSpace([string]$c.Text)){continue}
+  if(-not ($c -is [Windows.Forms.Label] -or $c -is [Windows.Forms.ButtonBase])){continue}
+  if($c -is [Windows.Forms.Label] -and $c.AutoSize){continue}
+  $inner=if($c -is [Windows.Forms.ButtonBase]){8}else{$c.Padding.Horizontal}
+  if($c -is [Windows.Forms.CheckBox] -or $c -is [Windows.Forms.RadioButton]){$inner+=20}
+  $width=[Math]::Max(1,$c.ClientSize.Width-$inner)
+  $height=$c.ClientSize.Height-$(if($c -is [Windows.Forms.ButtonBase]){4}else{$c.Padding.Vertical})
+  $need=[Windows.Forms.TextRenderer]::MeasureText([string]$c.Text,$c.Font,(New-Object Drawing.Size($width,[int]::MaxValue)),$flags)
+  if($need.Height -gt ($height+1) -or $need.Width -gt ($width+1)){
+   $script:desktopTextFitFailures.Add(('{0} @ {1} : « {2} » demande {3}x{4}, zone {5}x{6}' -f $page,$size,[string]$c.Text,$need.Width,$need.Height,$width,$height))
+  }
+ }
+}
 function Show-DesktopPage([string]$name){
  if($name -notin $script:desktopPages){throw 'Page inconnue'}
  $script:desktopCurrent=$name
@@ -2173,6 +2193,7 @@ if ($SelfTest) {
    Write-Output ("Actual Windows window DPI: {0}; effective scale: {1:N0}% (not a multi-DPI proof)" -f $actualDpi,($actualDpi/96.0*100))
    Test-DesktopHomeGrid
    Test-DesktopKeyboardReach
+   $script:desktopTextFitFailures=New-Object 'System.Collections.Generic.List[string]'
    $captureEnabled=([bool]$env:QUANTIC_UI_TEST_CAPTURE -and [bool]$env:RUNNER_TEMP)
    $captureRecords=New-Object 'System.Collections.Generic.List[object]'
    $screen=[Windows.Forms.Screen]::FromHandle($form.Handle)
@@ -2199,6 +2220,7 @@ if ($SelfTest) {
      [Windows.Forms.Application]::DoEvents()
      Update-DesktopLayout
      Test-DesktopControlBounds $script:desktopBody $page
+     Test-DesktopTextFit $page ('{0}x{1}' -f $size[0],$size[1])
      if($expectedDpi -and [QuanticVisualDpi]::GetDpiForWindow($form.Handle) -ne [int]$expectedDpi){throw 'Effective Windows DPI changed during page test'}
      if($script:desktopLayout.Width -ne $form.ClientSize.Width -or $script:desktopLayout.Height -ne $form.ClientSize.Height){throw 'Root does not fill measured client area'}
      if($captureEnabled){
@@ -2215,6 +2237,12 @@ if ($SelfTest) {
     }
     Show-DesktopPage 'Accueil'
    }
+   if($script:desktopTextFitFailures.Count -gt 0){
+    $unique=@($script:desktopTextFitFailures|Select-Object -Unique)
+    foreach($line in ($unique|Select-Object -First 60)){Write-Output ('Texte tronqué : '+$line)}
+    throw ('Truncated text: '+$unique.Count+' case(s)')
+   }
+   Write-Output 'Text fit: every visible label and button fits at four window sizes on seven pages'
    $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
    $form.Size=New-Object Drawing.Size(([Math]::Min(1160,$area.Width)),([Math]::Min(810,$area.Height)))
    $form.PerformLayout();[Windows.Forms.Application]::DoEvents()
