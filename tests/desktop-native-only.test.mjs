@@ -379,3 +379,20 @@ test('Every visible label and button text fits its area on the shown window (HUB
  assert.match(loop,/Test-DesktopControlBounds \$script:desktopBody \$page\n\s+Test-DesktopTextFit \$page/);
  assert.match(loop,/throw \('Truncated text: '/);
 });
+
+test('Icon tiles stay square and clear of their neighbours at every window size (HUB-V1 criterion 7)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const tiles=ps.slice(ps.indexOf('function Test-DesktopIconTiles('),ps.indexOf('function Show-DesktopPage('));
+ assert.ok(tiles.length>100,'Test-DesktopIconTiles missing');
+ assert.match(tiles,/AccessibleRole\]::Graphic/);
+ assert.match(tiles,/\[Math\]::Abs\(\$c\.Width-\$c\.Height\) -gt 1/);
+ assert.match(tiles,/IntersectsWith/);
+ // A measurement check only: it must never resize or move controls to pass.
+ assert.doesNotMatch(tiles,/SetBounds|\.Width\s*=|\.Height\s*=|\.Left\s*=|\.Top\s*=|PerformClick|Invoke-DesktopAction/);
+ const loop=ps.slice(ps.indexOf('   foreach($size in @(@(1160,810)'),ps.indexOf('   $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea'));
+ assert.match(loop,/Test-DesktopTextFit \$page .*\n\s+Test-DesktopIconTiles \$page/);
+ assert.match(loop,/throw \('Icon tiles: '/);
+ // Page scaling keeps icon tiles at their designed size instead of stretching their width.
+ const resize=ps.slice(ps.indexOf('function Resize-DesktopPage('),ps.indexOf('function Update-DesktopLayout {'));
+ assert.match(resize,/AccessibleRole -eq \[Windows\.Forms\.AccessibleRole\]::Graphic/);
+});

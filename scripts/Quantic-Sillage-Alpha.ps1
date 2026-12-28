@@ -1754,6 +1754,23 @@ function Test-DesktopTextFit([string]$page,[string]$size){
   }
  }
 }
+function Test-DesktopIconTiles([string]$page,[string]$size){
+ # Critère 7 (proportions de la maquette) : sur la fenêtre affichée, chaque tuile d'icône
+ # visible de la page reste carrée à toutes les tailles de fenêtre et ne chevauche aucun
+ # contrôle voisin. Mesure seulement : aucune taille ni position n'est modifiée ici.
+ foreach($c in @(Get-DesktopControlsDeep $script:desktopBody)){
+  if(-not $c.Visible -or $c.AccessibleRole -ne [Windows.Forms.AccessibleRole]::Graphic){continue}
+  if([Math]::Abs($c.Width-$c.Height) -gt 1){
+   $script:desktopIconTileFailures.Add(('{0} @ {1} : tuile {2}x{3} non carrée' -f $page,$size,$c.Width,$c.Height))
+  }
+  foreach($o in $c.Parent.Controls){
+   if($o -eq $c -or -not $o.Visible){continue}
+   if($c.Bounds.IntersectsWith($o.Bounds)){
+    $script:desktopIconTileFailures.Add(('{0} @ {1} : tuile {2}x{3} chevauche « {4} »' -f $page,$size,$c.Width,$c.Height,[string]$o.Text))
+   }
+  }
+ }
+}
 function Show-DesktopPage([string]$name){
  if($name -notin $script:desktopPages){throw 'Page inconnue'}
  $script:desktopCurrent=$name
@@ -2196,6 +2213,7 @@ if ($SelfTest) {
    Test-DesktopHomeGrid
    Test-DesktopKeyboardReach
    $script:desktopTextFitFailures=New-Object 'System.Collections.Generic.List[string]'
+   $script:desktopIconTileFailures=New-Object 'System.Collections.Generic.List[string]'
    $captureEnabled=([bool]$env:QUANTIC_UI_TEST_CAPTURE -and [bool]$env:RUNNER_TEMP)
    $captureRecords=New-Object 'System.Collections.Generic.List[object]'
    $screen=[Windows.Forms.Screen]::FromHandle($form.Handle)
@@ -2223,6 +2241,7 @@ if ($SelfTest) {
      Update-DesktopLayout
      Test-DesktopControlBounds $script:desktopBody $page
      Test-DesktopTextFit $page ('{0}x{1}' -f $size[0],$size[1])
+     Test-DesktopIconTiles $page ('{0}x{1}' -f $size[0],$size[1])
      if($expectedDpi -and [QuanticVisualDpi]::GetDpiForWindow($form.Handle) -ne [int]$expectedDpi){throw 'Effective Windows DPI changed during page test'}
      if($script:desktopLayout.Width -ne $form.ClientSize.Width -or $script:desktopLayout.Height -ne $form.ClientSize.Height){throw 'Root does not fill measured client area'}
      if($captureEnabled){
@@ -2245,6 +2264,12 @@ if ($SelfTest) {
     throw ('Truncated text: '+$unique.Count+' case(s)')
    }
    Write-Output 'Text fit: every visible label and button fits at four window sizes on seven pages'
+   if($script:desktopIconTileFailures.Count -gt 0){
+    $unique=@($script:desktopIconTileFailures|Select-Object -Unique)
+    foreach($line in ($unique|Select-Object -First 60)){Write-Output ('Tuile d''icône : '+$line)}
+    throw ('Icon tiles: '+$unique.Count+' case(s)')
+   }
+   Write-Output 'Icon tiles: every visible icon tile stays square and clear of its neighbours at four window sizes on seven pages'
    $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
    $form.Size=New-Object Drawing.Size(([Math]::Min(1160,$area.Width)),([Math]::Min(810,$area.Height)))
    $form.PerformLayout();[Windows.Forms.Application]::DoEvents()
