@@ -415,4 +415,6 @@ test('Visible text keeps WCAG 2.1 AA contrast against its real background (HUB-V
  const loop=ps.slice(ps.indexOf('   foreach($size in @(@(1160,810)'),ps.indexOf('   $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea'));
  assert.match(loop,/Test-DesktopIconTiles \$page .*\n\s+Test-DesktopTextContrast \$page/);
  assert.match(loop,/throw \('Text contrast: '/);
+ // The check must not pass vacuously.
+ assert.match(loop,/throw 'Text contrast: nothing measured'/);
 });

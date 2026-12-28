@@ -1796,6 +1796,8 @@ function Test-DesktopTextContrast([string]$page,[string]$size){
   $fore=$c.ForeColor
   $a=Get-DesktopLuminance $fore;$b=Get-DesktopLuminance $back
   $ratio=([Math]::Max($a,$b)+0.05)/([Math]::Min($a,$b)+0.05)
+  $script:desktopContrastMeasured++
+  if($ratio -lt $script:desktopContrastLowest){$script:desktopContrastLowest=$ratio;$script:desktopContrastLowestText=('{0} : « {1} »' -f $page,[string]$c.Text)}
   $px=$c.Font.SizeInPoints*96.0/72.0
   $large=($px -ge 23.99 -or ($c.Font.Bold -and $px -ge 18.66))
   $min=if($large){3.0}else{4.5}
@@ -2254,6 +2256,7 @@ if ($SelfTest) {
    $script:desktopIconTileFailures=New-Object 'System.Collections.Generic.List[string]'
    $script:desktopContrastFailures=New-Object 'System.Collections.Generic.List[string]'
    $script:desktopContrastUnmeasured=New-Object 'System.Collections.Generic.List[string]'
+   $script:desktopContrastMeasured=0;$script:desktopContrastLowest=[double]::MaxValue;$script:desktopContrastLowestText=''
    $captureEnabled=([bool]$env:QUANTIC_UI_TEST_CAPTURE -and [bool]$env:RUNNER_TEMP)
    $captureRecords=New-Object 'System.Collections.Generic.List[object]'
    $screen=[Windows.Forms.Screen]::FromHandle($form.Handle)
@@ -2318,6 +2321,8 @@ if ($SelfTest) {
     foreach($line in ($unique|Select-Object -First 60)){Write-Output ('Contraste insuffisant : '+$line)}
     throw ('Text contrast: '+$unique.Count+' case(s)')
    }
+   if($script:desktopContrastMeasured -lt 1){throw 'Text contrast: nothing measured'}
+   Write-Output ('Contraste le plus faible : {0:N2}:1, {1} ({2} mesures)' -f $script:desktopContrastLowest,$script:desktopContrastLowestText,$script:desktopContrastMeasured)
    Write-Output ('Text contrast: every visible enabled label and button meets WCAG 2.1 AA on seven pages at four window sizes ('+$unmeasured.Count+' on an image background not measured)')
    $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
    $form.Size=New-Object Drawing.Size(([Math]::Min(1160,$area.Width)),([Math]::Min(810,$area.Height)))
