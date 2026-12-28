@@ -2098,7 +2098,12 @@ function Resize-DesktopPage($parent,[double]$scale){
  foreach($c in $parent.Controls){
   $r=$script:desktopPageBounds[$c]
   if($null -ne $r){
-   $c.SetBounds([int]($r.X*$scale),$r.Y,[Math]::Max(1,[int]($r.Width*$scale)),$r.Height)
+   if($c.AccessibleRole -eq [Windows.Forms.AccessibleRole]::Graphic){
+    # Icon tiles keep their designed square size, centred on their scaled position.
+    $c.SetBounds([Math]::Max(0,[int]($r.X*$scale+($r.Width*$scale-$r.Width)/2)),$r.Y,$r.Width,$r.Height)
+   }else{
+    $c.SetBounds([int]($r.X*$scale),$r.Y,[Math]::Max(1,[int]($r.Width*$scale)),$r.Height)
+   }
    if($c -is [Windows.Forms.ListView] -and $c.Columns.Count -eq 2){$c.Columns[0].Width=[int]($c.ClientSize.Width*0.72);$c.Columns[1].Width=[Math]::Max(40,$c.ClientSize.Width-$c.Columns[0].Width-4)}
    if($c.Controls.Count -gt 0){Resize-DesktopPage $c $scale}
   }
