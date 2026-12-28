@@ -396,3 +396,23 @@ test('Icon tiles stay square and clear of their neighbours at every window size 
  const resize=ps.slice(ps.indexOf('function Resize-DesktopPage('),ps.indexOf('function Update-DesktopLayout {'));
  assert.match(resize,/AccessibleRole -eq \[Windows\.Forms\.AccessibleRole\]::Graphic/);
 });
+
+test('Visible text keeps WCAG 2.1 AA contrast against its real background (HUB-V1 criterion 7)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const lum=ps.slice(ps.indexOf('function Get-DesktopLuminance('),ps.indexOf('function Test-DesktopTextContrast('));
+ // sRGB relative luminance as defined by WCAG 2.1.
+ assert.match(lum,/0\.03928/);assert.match(lum,/12\.92/);assert.match(lum,/\(\$x\+0\.055\)\/1\.055,2\.4/);
+ assert.match(lum,/0\.2126\*\$l\[0\]\+0\.7152\*\$l\[1\]\+0\.0722\*\$l\[2\]/);
+ const fn=ps.slice(ps.indexOf('function Test-DesktopTextContrast('),ps.indexOf('function Show-DesktopPage('));
+ assert.ok(fn.length>100,'Test-DesktopTextContrast missing');
+ assert.match(fn,/desktopBody[\s\S]*desktopHeader[\s\S]*desktopSidebar/);
+ assert.match(fn,/\(\[Math\]::Max\(\$a,\$b\)\+0\.05\)\/\(\[Math\]::Min\(\$a,\$b\)\+0\.05\)/);
+ assert.match(fn,/\$min=if\(\$large\)\{3\.0\}else\{4\.5\}/);
+ // Background = first opaque colour up the parent chain; image backgrounds are reported, never assumed.
+ assert.match(fn,/BackColor\.A -eq 255/);assert.match(fn,/BackgroundImage/);assert.match(fn,/desktopContrastUnmeasured\.Add/);
+ // A measurement check only: it must never recolour, resize or trigger anything to pass.
+ assert.doesNotMatch(fn,/\.ForeColor\s*=|\.BackColor\s*=|\.Text\s*=|\.Font\s*=|SetBounds|PerformClick|Invoke-DesktopAction/);
+ const loop=ps.slice(ps.indexOf('   foreach($size in @(@(1160,810)'),ps.indexOf('   $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea'));
+ assert.match(loop,/Test-DesktopIconTiles \$page .*\n\s+Test-DesktopTextContrast \$page/);
+ assert.match(loop,/throw \('Text contrast: '/);
+});

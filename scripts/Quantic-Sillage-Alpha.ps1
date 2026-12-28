@@ -1771,6 +1771,39 @@ function Test-DesktopIconTiles([string]$page,[string]$size){
   }
  }
 }
+function Get-DesktopLuminance([Drawing.Color]$color){
+ $l=foreach($v in @($color.R,$color.G,$color.B)){$x=$v/255.0;if($x -le 0.03928){$x/12.92}else{[Math]::Pow(($x+0.055)/1.055,2.4)}}
+ return (0.2126*$l[0]+0.7152*$l[1]+0.0722*$l[2])
+}
+function Test-DesktopTextContrast([string]$page,[string]$size){
+ # Critère 7 (palette et lisibilité) : sur la fenêtre affichée, chaque libellé et bouton
+ # visible et actif de la page, de l'en-tête et de la barre latérale doit avoir un contraste
+ # texte / fond d'au moins 4,5:1 (3:1 pour un grand texte : 24 px, ou 18,66 px en gras),
+ # seuils WCAG 2.1 AA. Le fond est la première couleur opaque du contrôle ou de ses parents ;
+ # un fond d'image ne se mesure pas ainsi et il est compté à part. Mesure seulement.
+ $all=@(@(Get-DesktopControlsDeep $script:desktopBody)+@(Get-DesktopControlsDeep $script:desktopHeader)+@(Get-DesktopControlsDeep $script:desktopSidebar))
+ foreach($c in $all){
+  if(-not $c.Visible -or -not $c.Enabled -or [string]::IsNullOrWhiteSpace([string]$c.Text)){continue}
+  if(-not ($c -is [Windows.Forms.Label] -or $c -is [Windows.Forms.ButtonBase])){continue}
+  if($c.AccessibleRole -eq [Windows.Forms.AccessibleRole]::Graphic){continue}
+  $back=$null;$image=$false;$p=$c
+  while($p){
+   if($p.BackgroundImage){$image=$true;break}
+   if($p.BackColor.A -eq 255){$back=$p.BackColor;break}
+   $p=$p.Parent
+  }
+  if($image -or -not $back){$script:desktopContrastUnmeasured.Add(('{0} : « {1} »' -f $page,[string]$c.Text));continue}
+  $fore=$c.ForeColor
+  $a=Get-DesktopLuminance $fore;$b=Get-DesktopLuminance $back
+  $ratio=([Math]::Max($a,$b)+0.05)/([Math]::Min($a,$b)+0.05)
+  $px=$c.Font.SizeInPoints*96.0/72.0
+  $large=($px -ge 23.99 -or ($c.Font.Bold -and $px -ge 18.66))
+  $min=if($large){3.0}else{4.5}
+  if($ratio -lt $min){
+   $script:desktopContrastFailures.Add(('{0} @ {1} : « {2} » contraste {3:N2}:1 (minimum {4}:1), texte {5},{6},{7} sur fond {8},{9},{10}' -f $page,$size,[string]$c.Text,$ratio,$min,$fore.R,$fore.G,$fore.B,$back.R,$back.G,$back.B))
+  }
+ }
+}
 function Show-DesktopPage([string]$name){
  if($name -notin $script:desktopPages){throw 'Page inconnue'}
  $script:desktopCurrent=$name
@@ -2219,6 +2252,8 @@ if ($SelfTest) {
    Test-DesktopKeyboardReach
    $script:desktopTextFitFailures=New-Object 'System.Collections.Generic.List[string]'
    $script:desktopIconTileFailures=New-Object 'System.Collections.Generic.List[string]'
+   $script:desktopContrastFailures=New-Object 'System.Collections.Generic.List[string]'
+   $script:desktopContrastUnmeasured=New-Object 'System.Collections.Generic.List[string]'
    $captureEnabled=([bool]$env:QUANTIC_UI_TEST_CAPTURE -and [bool]$env:RUNNER_TEMP)
    $captureRecords=New-Object 'System.Collections.Generic.List[object]'
    $screen=[Windows.Forms.Screen]::FromHandle($form.Handle)
@@ -2247,6 +2282,7 @@ if ($SelfTest) {
      Test-DesktopControlBounds $script:desktopBody $page
      Test-DesktopTextFit $page ('{0}x{1}' -f $size[0],$size[1])
      Test-DesktopIconTiles $page ('{0}x{1}' -f $size[0],$size[1])
+     Test-DesktopTextContrast $page ('{0}x{1}' -f $size[0],$size[1])
      if($expectedDpi -and [QuanticVisualDpi]::GetDpiForWindow($form.Handle) -ne [int]$expectedDpi){throw 'Effective Windows DPI changed during page test'}
      if($script:desktopLayout.Width -ne $form.ClientSize.Width -or $script:desktopLayout.Height -ne $form.ClientSize.Height){throw 'Root does not fill measured client area'}
      if($captureEnabled){
@@ -2275,6 +2311,14 @@ if ($SelfTest) {
     throw ('Icon tiles: '+$unique.Count+' case(s)')
    }
    Write-Output 'Icon tiles: every visible icon tile stays square and clear of its neighbours at four window sizes on seven pages'
+   $unmeasured=@($script:desktopContrastUnmeasured|Select-Object -Unique)
+   foreach($line in ($unmeasured|Select-Object -First 30)){Write-Output ('Contraste non mesurable (fond d''image) : '+$line)}
+   if($script:desktopContrastFailures.Count -gt 0){
+    $unique=@($script:desktopContrastFailures|Select-Object -Unique)
+    foreach($line in ($unique|Select-Object -First 60)){Write-Output ('Contraste insuffisant : '+$line)}
+    throw ('Text contrast: '+$unique.Count+' case(s)')
+   }
+   Write-Output ('Text contrast: every visible enabled label and button meets WCAG 2.1 AA on seven pages at four window sizes ('+$unmeasured.Count+' on an image background not measured)')
    $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
    $form.Size=New-Object Drawing.Size(([Math]::Min(1160,$area.Width)),([Math]::Min(810,$area.Height)))
    $form.PerformLayout();[Windows.Forms.Application]::DoEvents()
