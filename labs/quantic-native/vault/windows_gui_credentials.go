@@ -10,10 +10,11 @@ package main
 
 static int qv_gui_password(const WCHAR *label, WCHAR *dst, DWORD capacity) {
     CREDUI_INFOW ui;
-    WCHAR user[80] = L"Quantic Alpha Test";
+    WCHAR user[80] = L"Quantic ID";
     ZeroMemory(&ui, sizeof(ui));
     ui.cbSize = sizeof(ui);
-    ui.pszCaptionText = L"Quantic Sillage - coffre de laboratoire";
+    // HUB-V1 criterion 2: neutral caption; lab-only flows say so in their own message.
+    ui.pszCaptionText = L"Quantic Sillage - Quantic ID";
     ui.pszMessageText = label;
     SecureZeroMemory(dst, capacity * sizeof(WCHAR));
     // Never enumerate credentials or save them to Windows Credential Manager.
@@ -35,7 +36,7 @@ static int qv_gui_password(const WCHAR *label, WCHAR *dst, DWORD capacity) {
 static void qv_wipe(void *buf, size_t len) { SecureZeroMemory(buf, len); }
 static int qv_gui_approval(const WCHAR *message) {
     int r = MessageBoxW(NULL, message,
-        L"Quantic Sillage Alpha - autorisation explicite",
+        L"Quantic Sillage - autorisation explicite",
         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND);
     return r == IDYES;
 }

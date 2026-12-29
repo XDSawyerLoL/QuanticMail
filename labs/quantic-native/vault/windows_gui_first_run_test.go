@@ -46,3 +46,19 @@ func TestSyntheticGUICommandsRejectUnexpectedArgumentsWithoutDialogs(t *testing.
   if winGUIFirstRun(args)==nil{t.Fatal("untrusted command accepted")}
  }
 }
+func TestLocalIdentityGUICommandRefusesBadPseudonymWithoutDialogs(t *testing.T){
+ for _,args:=range [][]string{
+  {"Vault-PQ-lab.exe","--gui-create-local-identity"},
+  {"Vault-PQ-lab.exe","--gui-create-local-identity","C:\\Temp"},
+  {"Vault-PQ-lab.exe","--gui-create-local-identity","C:\\Temp",""},
+  {"Vault-PQ-lab.exe","--gui-create-local-identity","C:\\Temp","alpha"},
+  {"Vault-PQ-lab.exe","--gui-create-local-identity","C:\\Temp","Valentin"},
+  {"Vault-PQ-lab.exe","--gui-create-local-identity","C:\\Temp","val~x"},
+  {"Vault-PQ-lab.exe","--gui-create-local-identity","C:\\Temp","..\\x"},
+  {"Vault-PQ-lab.exe","--gui-create-local-identity","C:\\Temp","valentin","extra"},
+  {"Vault-PQ-lab.exe","--gui-open-synthetic-identity-lab","C:\\Temp","valentin"},
+ }{
+  if winGUIFirstRun(args)==nil{t.Fatal("untrusted command accepted")}
+ }
+ if _,_,e:=createSyntheticGUIVault("C:\\Temp","admin");e==nil{t.Fatal("reserved pseudonym accepted")}
+}

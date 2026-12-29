@@ -52,8 +52,12 @@ func guiNewPassword(label string)([]byte,error){
  if !same{clear(p);return nil,portableRefusal}
  return p,nil
 }
-func createSyntheticGUIVault(parent string)(syntheticProfile,string,error){
+// pseudonym=="" keeps the former "alpha~" synthetic address (lab command).
+// A non-empty pseudonym must already be valid: it is re-checked here, before
+// the directory lock and before any dialog.
+func createSyntheticGUIVault(parent,pseudonym string)(syntheticProfile,string,error){
  var empty syntheticProfile
+ if pseudonym!=""&&!validPseudonym(pseudonym){return empty,"",portableRefusal}
  if _,_,e:=winPathParts(parent);e!=nil{return empty,"",e}
  hs,e:=winLockDirectory(parent,false);if e!=nil{return empty,"",e};defer winClose(hs)
  var name [16]byte;var quorum [32]byte
@@ -63,8 +67,14 @@ func createSyntheticGUIVault(parent string)(syntheticProfile,string,error){
  dir:=filepath.Join(parent,"quantic-test-"+token[:16])
  if _,_,e=winPathParts(dir);e!=nil{return empty,"",e}
  addr:="alpha~"+token+"@quantic"
+ question:="CREATION FICTIVE UNIQUEMENT. Deux secrets differents, aucun compte distant ni autorite independante. Creer un coffre prive neuf ?"
+ if pseudonym!=""{
+  var ok bool
+  if addr,ok=pseudonymAddress(pseudonym,token);!ok{return empty,"",portableRefusal}
+  question="Creer mon Quantic ID local : "+addr+"\n\nDeux phrases secretes differentes vont etre demandees dans les fenetres suivantes. Elles ne quittent jamais cet ordinateur et ne peuvent pas etre recuperees si elles sont perdues. Aucun compte en ligne n'est cree. Continuer ?"
+ }
  pin:=hex.EncodeToString(quorum[:])
- if !winGUIApprove("CREATION FICTIVE UNIQUEMENT. Deux secrets differents, aucun compte distant ni autorite independante. Creer un coffre prive neuf ?"){return empty,"",portableRefusal}
+ if !winGUIApprove(question){return empty,"",portableRefusal}
  pw,e:=guiNewPassword("Secret du coffre classique")
  if e!=nil{return empty,"",e};defer clear(pw)
  pqw,e:=guiNewPassword("Secret du coffre post-quantique")
@@ -124,10 +134,22 @@ func openSyntheticGUIVault(dir string)(syntheticProfile,error){
  return p,nil
 }
 func winGUIFirstRun(args []string)error{
+ if len(args)==4&&args[1]=="--gui-create-local-identity"{
+  // Pseudonym refused before any lock, dialog or key generation.
+  if !validPseudonym(args[3]){return portableRefusal}
+  p,dir,e:=createSyntheticGUIVault(args[2],args[3]);if e!=nil{return e}
+  return json.NewEncoder(os.Stdout).Encode(struct{
+   Status string `json:"status"`
+   Dir string `json:"dir"`
+   Address string `json:"address"`
+   LabOnly bool `json:"labOnly"`
+   RemotelyEnrolled bool `json:"remotelyEnrolled"`
+  }{Status:"local-identity-created-not-enrolled",Dir:dir,Address:p.Address,LabOnly:true})
+ }
  if len(args)!=3{return portableRefusal}
  switch args[1]{
  case "--gui-create-synthetic-identity-lab":
-  p,dir,e:=createSyntheticGUIVault(args[2]);if e!=nil{return e}
+  p,dir,e:=createSyntheticGUIVault(args[2],"");if e!=nil{return e}
   return json.NewEncoder(os.Stdout).Encode(struct{
    Status string `json:"status"`
    Dir string `json:"dir"`

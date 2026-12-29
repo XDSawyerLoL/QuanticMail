@@ -10,7 +10,6 @@ import (
  "os"
  "path/filepath"
  "regexp"
- "strings"
 )
 var syntheticDirectoryName=regexp.MustCompile(`^quantic-test-[0-9a-f]{16}$`)
 type syntheticListed struct {
@@ -37,7 +36,7 @@ func listSyntheticGUIVaults(parent string)([]syntheticListed,error){
   path:=filepath.Join(parent,row.Name())
   p,e:=readSyntheticGUIProfile(path)
   if e!=nil{continue}
-  if !strings.HasPrefix(p.Address,"alpha~"+strings.TrimPrefix(row.Name(),"quantic-test-")){continue}
+  if !vaultAddressMatchesDir(p.Address,row.Name()){continue}
   if len(results)>=32{return nil,portableRefusal}
   results=append(results,syntheticListed{Directory:path,Address:p.Address,
    DeviceID:p.DeviceID,LabOnly:true,RemotelyEnrolled:false})
