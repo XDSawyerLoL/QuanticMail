@@ -1771,6 +1771,36 @@ function Test-DesktopIconTiles([string]$page,[string]$size){
   }
  }
 }
+function Test-DesktopOverlapAndReach([string]$page,[string]$size){
+ # Critère 7 (« chevauchement, défilement, actions atteignables ») : sur la fenêtre affichée,
+ # deux contrôles voisins visibles (page, en-tête, barre latérale) ne se recouvrent jamais,
+ # et chaque bouton visible et actif de la page peut être amené en entier dans la zone
+ # visible en faisant défiler la page. Seul le défilement est utilisé : aucune taille,
+ # position, couleur ni texte n'est modifié, aucune action n'est déclenchée.
+ foreach($root in @($script:desktopBody,$script:desktopHeader,$script:desktopSidebar)){
+  foreach($parent in @(@($root)+@(Get-DesktopControlsDeep $root))){
+   $kids=@($parent.Controls|Where-Object {$_.Visible})
+   for($i=0;$i -lt $kids.Count;$i++){for($j=$i+1;$j -lt $kids.Count;$j++){
+    $r=[Drawing.Rectangle]::Intersect($kids[$i].Bounds,$kids[$j].Bounds)
+    if($r.Width -gt 0 -and $r.Height -gt 0){
+     $script:desktopOverlapFailures.Add(('{0} @ {1} : « {2} » ({3}) recouvre « {4} » ({5}) sur {6}x{7}' -f $page,$size,[string]$kids[$i].Text,$kids[$i].GetType().Name,[string]$kids[$j].Text,$kids[$j].GetType().Name,$r.Width,$r.Height))
+    }
+   }}
+  }
+ }
+ $scroll=$script:desktopScroll
+ foreach($b in @(Get-DesktopControlsDeep $script:desktopBody|Where-Object {$_ -is [Windows.Forms.ButtonBase] -and $_.Visible -and $_.Enabled})){
+  $scroll.ScrollControlIntoView($b)
+  [Windows.Forms.Application]::DoEvents()
+  $seen=$scroll.RectangleToClient($b.RectangleToScreen($b.ClientRectangle))
+  $script:desktopReachMeasured++
+  if(-not $scroll.ClientRectangle.Contains($seen)){
+   $script:desktopReachFailures.Add(('{0} @ {1} : bouton « {2} » visible seulement en partie après défilement ({3},{4} {5}x{6} dans {7}x{8})' -f $page,$size,[string]$b.Text,$seen.X,$seen.Y,$seen.Width,$seen.Height,$scroll.ClientSize.Width,$scroll.ClientSize.Height))
+  }
+ }
+ $scroll.AutoScrollPosition=New-Object Drawing.Point(0,0)
+ [Windows.Forms.Application]::DoEvents()
+}
 function Get-DesktopLuminance([Drawing.Color]$color){
  $l=foreach($v in @($color.R,$color.G,$color.B)){$x=$v/255.0;if($x -le 0.03928){$x/12.92}else{[Math]::Pow(($x+0.055)/1.055,2.4)}}
  return (0.2126*$l[0]+0.7152*$l[1]+0.0722*$l[2])
@@ -2256,6 +2286,9 @@ if ($SelfTest) {
    $script:desktopIconTileFailures=New-Object 'System.Collections.Generic.List[string]'
    $script:desktopContrastFailures=New-Object 'System.Collections.Generic.List[string]'
    $script:desktopContrastUnmeasured=New-Object 'System.Collections.Generic.List[string]'
+   $script:desktopOverlapFailures=New-Object 'System.Collections.Generic.List[string]'
+   $script:desktopReachFailures=New-Object 'System.Collections.Generic.List[string]'
+   $script:desktopReachMeasured=0
    $script:desktopContrastMeasured=0;$script:desktopContrastLowest=[double]::MaxValue;$script:desktopContrastLowestText=''
    $captureEnabled=([bool]$env:QUANTIC_UI_TEST_CAPTURE -and [bool]$env:RUNNER_TEMP)
    $captureRecords=New-Object 'System.Collections.Generic.List[object]'
@@ -2286,6 +2319,8 @@ if ($SelfTest) {
      Test-DesktopTextFit $page ('{0}x{1}' -f $size[0],$size[1])
      Test-DesktopIconTiles $page ('{0}x{1}' -f $size[0],$size[1])
      Test-DesktopTextContrast $page ('{0}x{1}' -f $size[0],$size[1])
+     Test-DesktopOverlapAndReach $page ('{0}x{1}' -f $size[0],$size[1])
+     Update-DesktopLayout
      if($expectedDpi -and [QuanticVisualDpi]::GetDpiForWindow($form.Handle) -ne [int]$expectedDpi){throw 'Effective Windows DPI changed during page test'}
      if($script:desktopLayout.Width -ne $form.ClientSize.Width -or $script:desktopLayout.Height -ne $form.ClientSize.Height){throw 'Root does not fill measured client area'}
      if($captureEnabled){
@@ -2324,6 +2359,18 @@ if ($SelfTest) {
    if($script:desktopContrastMeasured -lt 1){throw 'Text contrast: nothing measured'}
    Write-Output ('Contraste le plus faible : {0:N2}:1, {1} ({2} mesures)' -f $script:desktopContrastLowest,$script:desktopContrastLowestText,$script:desktopContrastMeasured)
    Write-Output ('Text contrast: every visible enabled label and button meets WCAG 2.1 AA on seven pages at four window sizes ('+$unmeasured.Count+' on an image background not measured)')
+   if($script:desktopOverlapFailures.Count -gt 0){
+    $unique=@($script:desktopOverlapFailures|Select-Object -Unique)
+    foreach($line in ($unique|Select-Object -First 60)){Write-Output ('Chevauchement : '+$line)}
+    throw ('Control overlap: '+$unique.Count+' case(s)')
+   }
+   if($script:desktopReachFailures.Count -gt 0){
+    $unique=@($script:desktopReachFailures|Select-Object -Unique)
+    foreach($line in ($unique|Select-Object -First 60)){Write-Output ('Bouton hors de portée : '+$line)}
+    throw ('Button reach: '+$unique.Count+' case(s)')
+   }
+   if($script:desktopReachMeasured -lt 1){throw 'Button reach: nothing measured'}
+   Write-Output ('Overlap and reach: no visible neighbouring controls overlap and every visible enabled page button scrolls fully into view on seven pages at four window sizes ('+$script:desktopReachMeasured+' button checks)')
    $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
    $form.Size=New-Object Drawing.Size(([Math]::Min(1160,$area.Width)),([Math]::Min(810,$area.Height)))
    $form.PerformLayout();[Windows.Forms.Application]::DoEvents()

@@ -418,3 +418,20 @@ test('Visible text keeps WCAG 2.1 AA contrast against its real background (HUB-V
  // The check must not pass vacuously.
  assert.match(loop,/throw 'Text contrast: nothing measured'/);
 });
+
+test('Neighbouring controls never overlap and every page button scrolls fully into view (HUB-V1 criterion 7)',()=>{
+ const ps=readFileSync(new URL('../scripts/Quantic-Sillage-Alpha.ps1',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+ const fn=ps.slice(ps.indexOf('function Test-DesktopOverlapAndReach('),ps.indexOf('function Get-DesktopLuminance('));
+ assert.ok(fn.length>100,'Test-DesktopOverlapAndReach missing');
+ assert.match(fn,/desktopBody,\$script:desktopHeader,\$script:desktopSidebar/);
+ assert.match(fn,/\[Drawing\.Rectangle\]::Intersect/);
+ assert.match(fn,/ScrollControlIntoView/);
+ assert.match(fn,/ClientRectangle\.Contains\(\$seen\)/);
+ // Scrolling only: it must never resize, move, recolour, retext or trigger anything to pass.
+ assert.doesNotMatch(fn,/SetBounds|\.Width\s*=|\.Height\s*=|\.Left\s*=|\.Top\s*=|\.Text\s*=|\.ForeColor\s*=|\.BackColor\s*=|PerformClick|Invoke-DesktopAction/);
+ const loop=ps.slice(ps.indexOf('   foreach($size in @(@(1160,810)'),ps.indexOf('   $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea'));
+ assert.match(loop,/Test-DesktopTextContrast \$page .*\n\s+Test-DesktopOverlapAndReach \$page/);
+ assert.match(loop,/throw \('Control overlap: '/);
+ assert.match(loop,/throw \('Button reach: '/);
+ assert.match(loop,/throw 'Button reach: nothing measured'/);
+});
