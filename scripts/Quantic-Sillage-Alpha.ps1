@@ -1992,13 +1992,13 @@ function Show-DesktopPage([string]$name){
    $script:desktopProtectionTitle=Desktop-Label $panel 'Vérification indisponible' 100 38 692 30 16 $true
    $script:desktopProtectionDetail=Desktop-Label $panel '' 100 73 692 33 10
    $script:desktopProtectionTime=Desktop-Label $panel '' 100 108 500 23 9
-   $null=Desktop-Button $panel 'Actualiser' 'refresh-protection' 622 103 170 27 $false
+   $null=Desktop-Button $panel 'Actualiser' 'refresh-protection' 622 106 170 27 $false
    Desktop-SettingRow $body 'Sécurité de l''appareil' 'Diagnostic antivirus complet indisponible dans le Hub.' 0xE83D 182
-   Desktop-SettingRow $body 'Confidentialité' 'Coffre documentaire local chiffré.' 0xE72E 256 'Mon coffre' 'Coffre-fort'
-   Desktop-SettingRow $body 'Conformité européenne' 'Aucune certification officielle à ce stade.' 0xEA18 330
-   Desktop-SettingRow $body 'Protection des accès' 'Ouverture temporaire du coffre local par deux secrets.' 0xE72E 404 'Verrouiller' 'session-lock'
-   $null=Desktop-Button $body 'Activer Sentinel' 'sentinel-enable' 0 482 396 34 $true
-   $null=Desktop-Button $body 'Désactiver Sentinel' 'sentinel-disable' 416 482 396 34 $false
+   Desktop-SettingRow $body 'Confidentialité' 'Coffre documentaire local chiffré.' 0xE72E 268 'Mon coffre' 'Coffre-fort'
+   Desktop-SettingRow $body 'Conformité européenne' 'Aucune certification officielle à ce stade.' 0xEA18 354
+   Desktop-SettingRow $body 'Protection des accès' 'Ouverture temporaire du coffre local par deux secrets.' 0xE72E 440 'Verrouiller' 'session-lock'
+   $null=Desktop-Button $body 'Activer Sentinel' 'sentinel-enable' 0 526 396 34 $true
+   $null=Desktop-Button $body 'Désactiver Sentinel' 'sentinel-disable' 416 526 396 34 $false
    Refresh-DesktopProtection
   }
   'Paramètres' {
